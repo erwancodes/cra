@@ -92,6 +92,24 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .newtab .fi { color: var(--dim); }
 .pin-hint { color: var(--dim); font-size: 12px; padding: 6px 10px; border: 1px dashed var(--faint); border-radius: 8px; margin: 2px 0 4px; }
 
+#extbar { display: flex; justify-content: center; padding-top: 4px; }
+
+browser-action-list { display: flex; flex-wrap: wrap; gap: 2px; justify-content: center; }
+browser-action-list::part(action) { width: 28px; height: 28px; border-radius: 7px; background-size: 18px; }
+browser-action-list::part(action):hover { background-color: var(--hover); }
+body.private #extbar { display: none; }
+#urlpill .boost { margin-left: auto; color: #FFD45C; padding: 2px 4px; border-radius: 5px; }
+#urlpill .boost.off { color: var(--dim); }
+#urlpill .boost:hover { background: var(--hover); }
+.tabs { display: flex; gap: 4px; margin: 2px 0 6px; }
+.tabs button { flex: 1; padding: 5px 0; border-radius: 7px; color: var(--dim); }
+.tabs button.on { background: var(--active); color: var(--fg); }
+.tabs button:hover { color: var(--fg); }
+.arch .mini { opacity: 0; }
+.arch:hover .mini { opacity: 1; }
+.btn-row { display: flex; gap: 6px; margin: 4px 0 8px; }
+.btn-row button { flex: 1; background: var(--card); border-radius: 8px; padding: 7px 8px; }
+.btn-row button:hover { background: var(--active); }
 #bottom { display: flex; align-items: center; gap: 4px; padding-top: 6px; }
 #spaceDots { flex: 1; display: flex; justify-content: center; gap: 2px; overflow: hidden; }
 .dot { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--dim); font-size: 14px; }

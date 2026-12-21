@@ -65,6 +65,9 @@ const SHORTCUTS = {
   'Ctrl+Shift+L': 'library',
   'Ctrl+Shift+M': 'toggleMute',
   'Ctrl+Q': 'quit',
+  'Ctrl+Shift+2': 'captureToEasel',
+  'Ctrl+Shift+B': 'editBoost',
+  'Ctrl+Shift+E': 'newEasel',
 };
 for (let i = 1; i <= 9; i++) { SHORTCUTS[`Ctrl+${i}`] = `space:${i - 1}`; SHORTCUTS[`Alt+${i}`] = `fav:${i - 1}`; }
 

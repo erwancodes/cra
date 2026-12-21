@@ -2,13 +2,17 @@
 // Cra for Windows: the window, its tabs (one WebContentsView each), the command bar overlay,
 // Little Windows and private windows. Decisions about the sidebar live in store.js.
 
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, shell, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, shell, dialog, clipboard, protocol, net } = require('electron');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 const path = require('path');
 const S = require('./store');
 const { arcSidebarCandidates, planFromSidebar, mergePlan } = require('./arc-import');
 const { chordOf, SHORTCUTS } = require('./shortcuts');
 const google = require('./google-signin');
+const B = require('./boosts');
+const X = require('./extensions');
+const updater = require('./updater');
 
 const UI = (f) => path.join(__dirname, '..', 'ui', f);
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -22,6 +26,24 @@ if (process.platform === 'win32') app.setAppUserModelId('app.crabrowser.cra.wind
 app.userAgentFallback = app.userAgentFallback.replace(/ Electron\/\S+/, '').replace(/ (Cra|cra-windows)\/\S+/i, '');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+
+// cra:// serves Cra's own pages that live in tabs (Easels) and the pictures pinned on them.
+protocol.registerSchemesAsPrivileged([{ scheme: 'cra', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+const easelDir = () => path.join(app.getPath('userData'), 'easels');
+function handleCraScheme(ses) {
+  ses.protocol.handle('cra', (req) => {
+    const u = new URL(req.url);
+    const name = decodeURIComponent(path.basename(u.pathname));
+    let file = null;
+    if (u.host === 'easel') file = UI('easel.html');
+    else if (u.host === 'ui' && /^[\w.-]+\.(js|css|png)$/.test(name)) file = name === 'icon.png' ? ICON : UI(name);
+    else if (u.host === 'easel-image' && /^[\w-]+\.png$/.test(name)) file = path.join(easelDir(), name);
+    if (!file || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+}
+const boostKeys = new Map(); // webContents id -> inserted CSS keys
+const isInternal = (url) => /^cra:/i.test(url || '');
 
 // ---------- data folder ----------
 let dataFile;
@@ -75,6 +97,9 @@ class CraWindow {
     this.commandBarOpen = false;
     this.findOpen = false;
     this.lastTabId = null;
+    this.peek = null; // { view, chrome }
+    this.boostEditor = null;
+    this.boostTarget = null;
 
     const b = (!isPrivate && state.settings.bounds) || { width: 1400, height: 900 };
     const theme = this.space().theme;
@@ -83,13 +108,16 @@ class CraWindow {
       icon: ICON, backgroundColor: theme.colors[0], autoHideMenuBar: true,
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: '#00000000', symbolColor: theme.appearance === 'light' ? '#222' : '#eee', height: TOP },
-      webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+      // Not sandboxed: the sidebar's preload loads the extension buttons (<browser-action-list>).
+      // It only ever shows Cra's own files.
+      webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
     });
     if (!isPrivate && state.settings.maximized) this.win.maximize();
     owners.set(this.win.webContents.id, { w: this });
     this.win.loadFile(UI('index.html'));
     this.win.once('ready-to-show', () => this.win.show());
     this.win.webContents.on('before-input-event', (e, input) => this.onKey(e, input, null));
+    this.win.webContents.on('will-navigate', (e) => e.preventDefault());
     this.win.on('resize', () => this.layout());
     this.win.on('maximize', () => this.layout());
     this.win.on('unmaximize', () => this.layout());
@@ -101,6 +129,8 @@ class CraWindow {
     this.win.on('closed', () => {
       for (const v of this.views.values()) { owners.delete(v.webContents.id); try { v.webContents.close(); } catch { /* gone */ } }
       if (this.overlay) owners.delete(this.overlay.webContents.id);
+      this.closePeek();
+      if (this.boostEditor && !this.boostEditor.isDestroyed()) this.boostEditor.close();
       windows.delete(this);
       if (mainWindow === this) mainWindow = null;
       if (isPrivate) this.session.clearStorageData().catch(() => {});
@@ -144,6 +174,13 @@ class CraWindow {
       this.boundsFor(shown[0], { x: r.x, y: r.y, width: half, height: r.height }, radius);
       this.boundsFor(shown[1], { x: r.x + half + GAP, y: r.y, width: r.width - half - GAP, height: r.height }, radius);
     } else if (shown.length === 1) this.boundsFor(shown[0], r, radius);
+    if (this.peek) {
+      // Same box as ui/peek.html draws: 7% in from each side, 44px down for its bar, 16px up.
+      const mx = Math.round(r.width * 0.07);
+      this.peek.chrome.setBounds(r);
+      this.peek.view.setBounds({ x: r.x + mx, y: r.y + 44, width: r.width - 2 * mx, height: r.height - 60 });
+      if (this.peek.view.setBorderRadius) this.peek.view.setBorderRadius(10);
+    }
     if (this.commandBarOpen) { const [w, h] = this.win.getContentSize(); this.overlay.setBounds({ x: 0, y: 0, width: w, height: h }); }
   }
 
@@ -168,6 +205,7 @@ class CraWindow {
     const cv = this.win.contentView;
     for (const [id, v] of this.views) if (!want.has(id)) { try { cv.removeChildView(v); } catch { /* not attached */ } }
     for (const id of want) { const v = this.ensureView(id); if (v) cv.addChildView(v); }
+    if (this.peek) { cv.addChildView(this.peek.chrome); cv.addChildView(this.peek.view); }
     if (this.commandBarOpen) cv.addChildView(this.overlay);
     // With no page shown, the sidebar takes the keys, or Ctrl+T and the rest would go nowhere.
     if (!want.size && !this.commandBarOpen) this.win.webContents.focus();
@@ -180,12 +218,15 @@ class CraWindow {
     const at = S.locate(this.state, id);
     if (!at || at.item.type !== 'tab') return null;
     const tab = at.item;
-    const v = new WebContentsView({ webPreferences: { session: this.session, sandbox: true, contextIsolation: true, spellcheck: true } });
-    v.setBackgroundColor('#FFFFFF');
+    const internal = isInternal(tab.url);
+    // Cra's own pages (Easels) get the bridge; web pages never do.
+    const v = new WebContentsView({ webPreferences: { session: this.session, sandbox: true, contextIsolation: true, spellcheck: true, ...(internal ? { preload: PRELOAD } : {}) } });
+    v.setBackgroundColor(internal ? '#F4F2EE' : '#FFFFFF');
     this.views.set(id, v);
     this.live.set(id, { loading: true, audible: false, muted: false });
     owners.set(v.webContents.id, { w: this, tabId: id });
     this.wire(v.webContents, id);
+    if (!this.isPrivate && !internal) X.addTab(v.webContents, this.win);
     v.webContents.loadURL(tab.url).catch(() => {});
     return v;
   }
@@ -219,11 +260,20 @@ class CraWindow {
         <div style="max-width:460px"><h2 style="margin:0 0 8px">Can't open this page</h2><p>${hostOf(url).replace(/</g, '&lt;')} : ${String(desc).replace(/</g, '&lt;')} (${code})</p></div></body></html>`;
       wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: url }).catch(() => {});
     });
-    wc.setWindowOpenHandler(({ url, disposition }) => {
-      // Popups a page needs (sign-in windows) open as real windows; links open as tabs.
-      if (disposition === 'new-window') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: ICON, webPreferences: { session: this.session } } };
+    wc.setWindowOpenHandler(({ url, disposition, features }) => {
+      // Popups a page sizes (sign-in windows) open as real windows.
+      if (disposition === 'new-window' && features) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: ICON, webPreferences: { session: this.session } } };
+      // Shift-click, and links from a pinned tab or a favorite to another site, open in Peek.
+      const at = S.locate(this.state, id);
+      const fromPinned = at && at.section !== 'today' && disposition === 'foreground-tab' && B.hostOf(url) !== B.hostOf(wc.getURL());
+      if (disposition === 'new-window' || fromPinned) { this.openPeek(url); return { action: 'deny' }; }
       this.openUrl(url, { background: disposition === 'background-tab' });
       return { action: 'deny' };
+    });
+    wc.on('dom-ready', () => { this.applyBoosts(wc); runBoostScripts(wc); });
+    wc.on('will-navigate', (e, url) => {
+      // An Easel never turns into a web page: links on it open as tabs.
+      if (isInternal(wc.getURL()) && !isInternal(url)) { e.preventDefault(); this.openUrl(url); }
     });
     wc.on('enter-html-full-screen', () => { this.fullscreenTab = id; this.win.setFullScreen(true); this.attach(); this.sendState(); });
     wc.on('leave-html-full-screen', () => this.exitHtmlFullscreen());
@@ -250,8 +300,10 @@ class CraWindow {
     sp.activeTabId = id;
     at.item.lastActive = Date.now();
     if (this.split && this.split.a !== id && this.split.b !== id) this.split = null;
+    if (this.peek) this.closePeek({ refocus: false });
     this.attach();
     if (this.findOpen) this.closeFind();
+    if (!this.isPrivate && this.views.get(id)) X.selectTab(this.views.get(id).webContents);
     if (focus) { const v = this.views.get(id); if (v) v.webContents.focus(); }
     this.applyTheme();
     this.changed();
@@ -302,6 +354,7 @@ class CraWindow {
     if (!v) return;
     try { this.win.contentView.removeChildView(v); } catch { /* not attached */ }
     owners.delete(v.webContents.id);
+    boostKeys.delete(v.webContents.id);
     try { v.webContents.close(); } catch { /* gone */ }
     this.views.delete(id); this.live.delete(id);
   }
@@ -341,6 +394,11 @@ class CraWindow {
         archive: this.isPrivate ? [] : this.state.archive.slice(0, 300),
         canGoBack: !!(nav && nav.canGoBack()), canGoForward: !!(nav && nav.canGoForward()),
         version: app.getVersion(),
+        boosts: state.boosts.map((b) => ({ id: b.id, host: b.host, name: b.name, enabled: b.enabled })),
+        activeBoost: wc ? (state.boosts.find((b) => B.matches(b, wc.getURL())) || {}).id || null : null,
+        easels: this.isPrivate ? [] : state.easels.map((e) => ({ id: e.id, title: e.title, count: e.items.length, createdAt: e.createdAt })),
+        extensions: this.isPrivate ? [] : safeList(this.session),
+        update: updater.status(),
       });
     }, 16);
   }
@@ -376,6 +434,7 @@ class CraWindow {
     }
     if (p.linkURL) {
       t.push({ label: 'Open Link in New Tab', click: () => this.openUrl(p.linkURL, { background: true }) },
+        { label: 'Open Link in Peek', click: () => this.openPeek(p.linkURL) },
         { label: 'Open Link in Split View', click: () => this.openUrl(p.linkURL, { split: true }) },
         { label: 'Open Link in Little Window', click: () => openLittle(p.linkURL) },
         { label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
@@ -391,12 +450,16 @@ class CraWindow {
       const q = p.selectionText.trim().slice(0, 80);
       t.push({ role: 'copy' }, { label: `Search for “${q.length > 30 ? q.slice(0, 30) + '…' : q}”`, click: () => this.openUrl(S.resolveInput(q, this.state.settings.searchEngine)) }, { type: 'separator' });
     }
+    const extItems = this.isPrivate ? [] : X.menuItems(wc, p);
+    if (extItems.length) t.push(...extItems, { type: 'separator' });
     const nav = wc.navigationHistory || wc;
     t.push({ label: 'Back', enabled: nav.canGoBack(), click: () => nav.goBack() },
       { label: 'Forward', enabled: nav.canGoForward(), click: () => nav.goForward() },
       { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
       { label: 'Copy Page Address', click: () => clipboard.writeText(wc.getURL()) },
       { label: 'Print…', click: () => wc.print() },
+      ...(this.isPrivate || isInternal(wc.getURL()) ? [] : [{ label: 'Capture to Easel', accelerator: 'Ctrl+Shift+2', click: () => this.captureToEasel(null, wc) },
+        { label: 'Boost This Site…', click: () => this.openBoostEditor(wc) }]),
       { label: 'Inspect', click: () => { wc.inspectElement(p.x, p.y); if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach' }); } });
     Menu.buildFromTemplate(t).popup({ window: this.win });
   }
@@ -458,6 +521,8 @@ class CraWindow {
     if (input.type !== 'keyDown') return;
     const chord = chordOf(input);
     if (!chord) return;
+    if (this.peek && (chord === 'Escape' || chord === 'Ctrl+W')) { e.preventDefault(); this.closePeek(); return; }
+    if (this.peek && chord === 'Ctrl+O') { e.preventDefault(); this.expandPeek(); return; }
     if (chord === 'Escape') {
       if (tabId === 'overlay') return; // the command bar closes itself
       if (this.fullscreenTab) return;
@@ -605,8 +670,254 @@ class CraWindow {
       case 'itemMenu': return this.itemMenu(a[0]);
       case 'spaceMenu': return this.spaceMenu(a[0]);
       case 'quit': return app.quit();
+      // Peek
+      case 'closePeek': return this.closePeek();
+      case 'expandPeek': return this.expandPeek();
+      // Boosts
+      case 'editBoost': return this.openBoostEditor(wc, a[0]);
+      case 'toggleBoost': {
+        const b = a[0] ? state.boosts.find((x) => x.id === a[0]) : wc && state.boosts.find((x) => B.matches(x, wc.getURL()));
+        if (!b) return this.openBoostEditor(wc);
+        b.enabled = !b.enabled; save(); reapplyBoosts(); this.send('toast', { text: `Boost ${b.enabled ? 'on' : 'off'} for ${b.host}` });
+        return;
+      }
+      case 'deleteBoost': {
+        state.boosts = state.boosts.filter((x) => x.id !== a[0]); save(); reapplyBoosts();
+        if (this.boostEditor && !this.boostEditor.isDestroyed() && this.boostTarget === a[0]) this.boostEditor.close();
+        return;
+      }
+      // Easels
+      case 'newEasel': return this.newEasel(true);
+      case 'captureToEasel': return this.captureToEasel(a[0] || null);
+      case 'openEasel': return this.openEasel(a[0]);
+      case 'deleteEasel': {
+        const e = state.easels.find((x) => x.id === a[0]);
+        if (!e) return;
+        const r = dialog.showMessageBoxSync(this.win, { type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, message: `Delete the easel “${e.title}”?` });
+        if (r !== 0) return;
+        for (const it of e.items) if (it.src) fs.rm(path.join(easelDir(), it.src), () => {});
+        state.easels = state.easels.filter((x) => x !== e);
+        for (const { tab } of S.allTabs(this.state)) if (tab.url === `cra://easel/${e.id}`) this.cmd('deleteItem', tab.id);
+        this.changed();
+        return;
+      }
+      // Extensions and updates
+      case 'webStore': return this.openUrl('https://chromewebstore.google.com/');
+      case 'uninstallExtension': return X.uninstall(this.session, a[0]).then(() => this.sendState());
+      case 'checkUpdates': updater.check(); return;
+      case 'installUpdate': return updater.installNow();
       default: return undefined;
     }
+  }
+
+  // ----- Peek: a page over the page, closed with Esc, kept with Ctrl+O -----
+  openPeek(url) {
+    if (this.peek) this.closePeek({ refocus: false });
+    const view = new WebContentsView({ webPreferences: { session: this.session, sandbox: true, contextIsolation: true, spellcheck: true } });
+    view.setBackgroundColor('#FFFFFF');
+    const chrome = new WebContentsView({ webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true } });
+    chrome.setBackgroundColor('#00000000');
+    chrome.webContents.loadFile(UI('peek.html'));
+    const wc = view.webContents;
+    this.peek = { view, chrome };
+    owners.set(chrome.webContents.id, { w: this, peek: true });
+    owners.set(wc.id, { w: this, peekPage: true });
+    const tell = () => { if (!chrome.webContents.isDestroyed() && this.peek && this.peek.view === view) chrome.webContents.send('cra:peek', { url: wc.getURL(), title: wc.getTitle(), theme: this.space().theme }); };
+    wc.on('did-navigate', tell); wc.on('did-navigate-in-page', tell); wc.on('page-title-updated', tell);
+    chrome.webContents.on('did-finish-load', tell);
+    wc.on('before-input-event', (e, input) => this.onKey(e, input, 'peek'));
+    chrome.webContents.on('before-input-event', (e, input) => this.onKey(e, input, 'peek'));
+    wc.setWindowOpenHandler(({ url: u }) => { this.openUrl(u); return { action: 'deny' }; });
+    wc.on('context-menu', (_e, p) => this.pageMenu(wc, p));
+    wc.on('dom-ready', () => { this.applyBoosts(wc); runBoostScripts(wc); });
+    wc.loadURL(url).catch(() => {});
+    this.attach();
+    wc.focus();
+  }
+
+  closePeek({ refocus = true } = {}) {
+    if (!this.peek) return;
+    const { view, chrome } = this.peek;
+    this.peek = null;
+    for (const v of [chrome, view]) {
+      try { this.win.contentView.removeChildView(v); } catch { /* not attached */ }
+      owners.delete(v.webContents.id);
+      try { v.webContents.close(); } catch { /* gone */ }
+    }
+    if (refocus) { const a = this.activeWc(); if (a) a.focus(); else this.win.webContents.focus(); }
+  }
+
+  // The peeked page becomes a Today tab, as it is (same page, same scroll, same sign-in).
+  expandPeek() {
+    if (!this.peek) return;
+    const { view, chrome } = this.peek;
+    this.peek = null;
+    try { this.win.contentView.removeChildView(chrome); } catch { /* gone */ }
+    owners.delete(chrome.webContents.id);
+    try { chrome.webContents.close(); } catch { /* gone */ }
+    const wc = view.webContents;
+    const t = S.newTab(wc.getURL(), wc.getTitle() || hostOf(wc.getURL()));
+    this.space().today.unshift(t);
+    this.views.set(t.id, view);
+    this.live.set(t.id, { loading: wc.isLoading(), audible: false, muted: false });
+    owners.set(wc.id, { w: this, tabId: t.id });
+    this.wire(wc, t.id);
+    if (!this.isPrivate) X.addTab(wc, this.win);
+    this.showTab(t.id);
+  }
+
+  // ----- Boosts -----
+  applyBoosts(wc) { applyBoostCss(wc); }
+
+  openBoostEditor(wc, boostId) {
+    let b = boostId && state.boosts.find((x) => x.id === boostId);
+    if (!b) {
+      wc = wc || this.activeWc();
+      const url = wc && wc.getURL();
+      if (!url || !/^https?:/.test(url)) { this.send('toast', { text: 'Open a site to boost it' }); return; }
+      b = state.boosts.find((x) => B.matches(x, url));
+      if (!b) { b = B.newBoost(url); state.boosts.push(b); save(); this.sendState(); }
+    }
+    this.boostTarget = b.id;
+    if (this.boostEditor && !this.boostEditor.isDestroyed()) {
+      this.boostEditor.webContents.send('cra:boost', { boost: b });
+      this.boostEditor.focus();
+      return;
+    }
+    const wb = this.win.getBounds();
+    const ed = new BrowserWindow({
+      parent: this.win, width: 340, height: 660, x: wb.x + wb.width - 360, y: wb.y + 56, minWidth: 300, minHeight: 420,
+      title: 'Boost', icon: ICON, backgroundColor: '#1E1F24', show: false, minimizable: false, maximizable: false, fullscreenable: false,
+      titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#EEEEEE', height: 36 }, autoHideMenuBar: true,
+      webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+    });
+    ed.loadFile(UI('boost.html'));
+    const edId = ed.webContents.id;
+    owners.set(edId, { w: this, boostEditor: true });
+    ed.once('ready-to-show', () => ed.show());
+    ed.on('closed', () => { owners.delete(edId); if (this.boostEditor === ed) this.boostEditor = null; });
+    this.boostEditor = ed;
+  }
+
+  async boostCmd(name, args) {
+    const b = state.boosts.find((x) => x.id === this.boostTarget);
+    if (name === 'boostGet') return b ? { boost: b, fonts: ['As Is', 'Serif', 'Sans', 'Mono', 'Comic'] } : null;
+    if (!b) return null;
+    if (name === 'boostUpdate') {
+      const patch = args[0] || {};
+      for (const k of ['name', 'host', 'css', 'js', 'textCase']) if (typeof patch[k] === 'string') b[k] = patch[k];
+      for (const k of ['hue', 'contrast', 'brightness', 'saturation', 'textScale', 'font']) if (Number.isFinite(patch[k])) b[k] = patch[k];
+      for (const k of ['invert', 'enabled']) if (typeof patch[k] === 'boolean') b[k] = patch[k];
+      if (Array.isArray(patch.zapped)) b.zapped = patch.zapped.filter((x) => typeof x === 'string');
+      save(); reapplyBoosts(); this.sendState();
+      return b;
+    }
+    if (name === 'boostZap') {
+      const wc = this.activeWc();
+      if (!wc) return b;
+      this.win.focus(); wc.focus();
+      const sel = await wc.executeJavaScript(B.ZAP_SCRIPT, true).catch(() => null);
+      if (sel && !b.zapped.includes(sel)) { b.zapped.push(sel); save(); reapplyBoosts(); }
+      if (this.boostEditor && !this.boostEditor.isDestroyed()) this.boostEditor.focus();
+      return b;
+    }
+    if (name === 'boostReload') { const wc = this.activeWc(); if (wc) wc.reload(); return b; }
+    if (name === 'boostDelete') { this.cmd('deleteBoost', b.id); return null; }
+    return null;
+  }
+
+  // ----- Easels -----
+  newEasel(open) {
+    const e = S.newEasel(`Easel ${state.easels.length + 1}`);
+    state.easels.unshift(e);
+    state.lastEaselId = e.id;
+    save();
+    if (open) this.openEasel(e.id); else this.sendState();
+    return e;
+  }
+
+  openEasel(id) {
+    const url = `cra://easel/${id}`;
+    const found = S.allTabs(this.state).find(({ tab }) => tab.url === url);
+    if (found) return this.showTab(found.tab.id);
+    const e = state.easels.find((x) => x.id === id);
+    const t = this.openUrl(url);
+    if (t && e) { t.title = e.title; this.changed(); }
+    return t;
+  }
+
+  // The visible part of a page, pinned to the last easel used (or a new one).
+  async captureToEasel(easelId, fromWc) {
+    if (this.isPrivate) return null;
+    const wc = fromWc || this.webWc();
+    if (!wc) { this.send('toast', { text: 'Open a page to capture it' }); return null; }
+    const img = await wc.capturePage();
+    if (img.isEmpty()) return null;
+    fs.mkdirSync(easelDir(), { recursive: true });
+    const file = S.uid() + '.png';
+    fs.writeFileSync(path.join(easelDir(), file), img.toPNG());
+    let e = state.easels.find((x) => x.id === (easelId || state.lastEaselId)) || state.easels[0];
+    if (!e) e = this.newEasel(false);
+    state.lastEaselId = e.id;
+    const size = img.getSize();
+    const w = Math.min(560, size.width);
+    const item = { id: S.uid(), type: 'image', src: file, url: wc.getURL(), title: wc.getTitle(), ...S.nextEaselSpot(e, w, Math.round(w * size.height / size.width)) };
+    e.items.push(item);
+    save(); this.sendState(); tellEasel(e.id);
+    if (!easelId) this.send('toast', { text: `Captured to ${e.title}` });
+    return item;
+  }
+
+  // The page shown that is a web page (not an Easel), else the last one looked at.
+  webWc() {
+    const a = this.activeWc();
+    if (a && !isInternal(a.getURL())) return a;
+    for (const id of [this.lastTabId, ...this.views.keys()]) {
+      const v = id && this.views.get(id);
+      if (v && !isInternal(v.webContents.getURL())) return v.webContents;
+    }
+    return null;
+  }
+
+  easelCmd(name, args, senderUrl) {
+    const id = (senderUrl.match(/^cra:\/\/easel\/([\w-]+)/i) || [])[1];
+    const e = state.easels.find((x) => x.id === id);
+    if (!e) return null;
+    if (name === 'easelGet') return e;
+    if (name === 'easelSave') {
+      const d = args[0] || {};
+      if (typeof d.title === 'string') {
+        e.title = d.title.slice(0, 120) || 'Easel';
+        for (const { tab } of S.allTabs(this.state)) if (tab.url === `cra://easel/${e.id}`) tab.title = e.title;
+      }
+      if (Array.isArray(d.items)) {
+        const kept = new Set(d.items.map((i) => i.src).filter(Boolean));
+        for (const it of e.items) if (it.src && !kept.has(it.src)) fs.rm(path.join(easelDir(), it.src), () => {});
+        e.items = d.items.filter((i) => i && ['text', 'image', 'link'].includes(i.type)).map((i) => ({
+          id: String(i.id || S.uid()), type: i.type, x: +i.x || 0, y: +i.y || 0, w: +i.w || 200, h: +i.h || 120,
+          text: typeof i.text === 'string' ? i.text.slice(0, 20000) : undefined, color: typeof i.color === 'string' ? i.color.slice(0, 20) : undefined,
+          src: typeof i.src === 'string' && /^[\w-]+\.png$/.test(i.src) ? i.src : undefined,
+          url: typeof i.url === 'string' ? i.url : undefined, title: typeof i.title === 'string' ? i.title : undefined,
+        }));
+      }
+      state.lastEaselId = e.id;
+      this.changed();
+      return true;
+    }
+    if (name === 'easelImage') {
+      const m = /^data:image\/(png|jpeg|webp|gif);base64,(.+)$/.exec(String(args[0] || ''));
+      if (!m) return null;
+      const { nativeImage } = require('electron');
+      const img = nativeImage.createFromBuffer(Buffer.from(m[2], 'base64'));
+      if (img.isEmpty()) return null;
+      fs.mkdirSync(easelDir(), { recursive: true });
+      const file = S.uid() + '.png';
+      fs.writeFileSync(path.join(easelDir(), file), img.toPNG());
+      return { src: file, ...img.getSize() };
+    }
+    if (name === 'easelCapture') return this.captureToEasel(e.id).then(() => e);
+    if (name === 'easelOpen') { if (/^https?:/i.test(args[0] || '')) this.openUrl(args[0]); return null; }
+    return null;
   }
 
   // The command bar's choice.
@@ -652,6 +963,35 @@ class CraWindow {
   }
 }
 
+function safeList(ses) { try { return X.list(ses); } catch { return []; } }
+
+function applyBoostCss(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  for (const k of boostKeys.get(wc.id) || []) wc.removeInsertedCSS(k).catch(() => {});
+  const keys = [];
+  boostKeys.set(wc.id, keys);
+  for (const b of B.boostsFor(state.boosts, wc.getURL())) {
+    const css = B.cssFor(b);
+    if (css) wc.insertCSS(css).then((k) => keys.push(k)).catch(() => {});
+  }
+}
+function runBoostScripts(wc) {
+  for (const b of B.boostsFor(state.boosts, wc.getURL())) if (b.js && b.js.trim()) wc.executeJavaScript(b.js).catch(() => {});
+}
+// After an edit, every open page takes its boosts' new look (scripts run on the next load).
+function reapplyBoosts() {
+  for (const w of windows) {
+    for (const v of w.views.values()) applyBoostCss(v.webContents);
+    if (w.peek) applyBoostCss(w.peek.view.webContents);
+  }
+}
+// Open Easel pages reload what changed (a capture added from elsewhere).
+function tellEasel(id) {
+  for (const w of windows) for (const v of w.views.values()) {
+    if (v.webContents.getURL() === `cra://easel/${id}`) v.webContents.send('cra:easel', { id });
+  }
+}
+
 function loadExt(ses, dir) {
   const api = ses.extensions && ses.extensions.loadExtension ? ses.extensions : ses;
   return api.loadExtension(dir, { allowFileAccess: true });
@@ -673,6 +1013,7 @@ function setupSession(ses, w) {
   sessionsDone.add(ses);
   ses.setUserAgent(app.userAgentFallback);
   google.installOnSession(ses);
+  handleCraScheme(ses);
   const remember = () => (w.isPrivate ? {} : (state.settings.permissions = state.settings.permissions || {}));
   ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
     if (ALWAYS.has(permission)) return callback(true);
@@ -762,6 +1103,21 @@ ipcMain.handle('cra:cmd', (e, name, ...args) => {
     return null;
   }
   const w = o.w;
+  // Cra's own pages in tabs (Easels) only reach their easel's commands.
+  if (o.tabId || o.peekPage) {
+    const url = e.sender.getURL();
+    if (!isInternal(url) || !/^easel[A-Z]/.test(name)) return null;
+    return w.easelCmd(name, args, url);
+  }
+  if (o.boostEditor) {
+    if (/^boost[A-Z]/.test(name)) return w.boostCmd(name, args);
+    return null;
+  }
+  if (o.peek) {
+    if (name === 'expandPeek') return w.expandPeek();
+    if (name === 'closePeek') return w.closePeek();
+    return null;
+  }
   if (name === 'suggest') {
     const text = String(args[0] || '');
     const items = S.suggest(w.state, text, 7);
@@ -791,10 +1147,30 @@ app.on('second-instance', (_e, argv) => {
   m.win.focus();
 });
 
-app.whenReady().then(() => {
+// What extensions ask of the browser: tabs and windows (electron-chrome-extensions).
+const extHooks = {
+  window: () => mainWindow && mainWindow.win,
+  changed: () => { for (const w of windows) w.sendState(); },
+  createTab: async (details) => {
+    const m = ensureMain();
+    const t = m.openUrl(details.url || 'about:blank', { background: details.active === false });
+    return [m.ensureView(t.id).webContents, m.win];
+  },
+  selectTab: (wc) => { const o = owners.get(wc.id); if (o && o.tabId) o.w.showTab(o.tabId); },
+  removeTab: (wc) => { const o = owners.get(wc.id); if (o && o.tabId) o.w.closeTab(o.tabId); },
+  createWindow: async (details) => openLittle((Array.isArray(details.url) ? details.url[0] : details.url) || null),
+};
+
+app.whenReady().then(async () => {
   load();
   Menu.setApplicationMenu(null);
+  try { await X.setupExtensions(session.fromPartition('persist:cra'), extHooks); } catch (e) { console.error('extensions:', e); }
   const m = ensureMain();
+  updater.startUpdater((st) => {
+    for (const w of windows) w.sendState();
+    if (st.state === 'ready' && mainWindow) mainWindow.send('toast', { text: `Cra ${st.version} is ready`, action: 'installUpdate', actionLabel: 'Restart' });
+    if (st.state === 'available-portable' && mainWindow) mainWindow.send('toast', { text: `Cra ${st.version} is out: download it from the releases page` });
+  });
   // Today tabs not looked at for a while go to the archive (12 hours unless changed).
   const sweep = () => {
     const keep = new Set([...windows].flatMap((w) => w.visibleTabIds()));

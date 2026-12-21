@@ -44,6 +44,8 @@ function emptyState() {
     activeSpaceId: first.id,
     archive: [],
     history: [],
+    boosts: [],
+    easels: [],
     settings: { sidebarWidth: 250, sidebarHidden: false, archiveAfterHours: 12, searchEngine: 'google', extensions: [] },
   };
 }
@@ -64,6 +66,9 @@ function normalize(raw) {
   if (!s.spaces.some((sp) => sp.id === s.activeSpaceId)) s.activeSpaceId = s.spaces[0].id;
   s.archive = Array.isArray(raw.archive) ? raw.archive : [];
   s.history = Array.isArray(raw.history) ? raw.history : [];
+  s.boosts = (Array.isArray(raw.boosts) ? raw.boosts : []).filter((b) => b && b.id && typeof b.host === 'string');
+  s.easels = (Array.isArray(raw.easels) ? raw.easels : []).filter((e) => e && e.id)
+    .map((e) => ({ title: 'Easel', createdAt: Date.now(), ...e, items: Array.isArray(e.items) ? e.items : [] }));
   return s;
 }
 
@@ -226,7 +231,18 @@ function suggest(s, text, limit = 8) {
   return out.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+function newEasel(title = 'Easel') {
+  return { id: uid(), title, createdAt: Date.now(), items: [] };
+}
+
+// Where the next thing added to an easel goes: below what is already there, left-aligned.
+function nextEaselSpot(easel, w = 480, h = 300) {
+  const bottom = easel.items.reduce((m, it) => Math.max(m, (it.y || 0) + (it.h || 0)), 0);
+  return { x: 40, y: bottom ? bottom + 24 : 40, w, h };
+}
+
 module.exports = {
+  newEasel, nextEaselSpot,
   THEMES, newSpace, newTab, newFolder, emptyState, normalize, activeSpace, locate, allTabs, detach, move,
   togglePin, archiveTab, archiveStale, recordVisit, resolveInput, suggest, uid,
 };

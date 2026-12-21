@@ -17,6 +17,8 @@ const ACTIONS = [
   ['Mute Tab', 'toggleMute', 'Ctrl Shift M'], ['Load Unpacked Extension', 'loadExtension', ''], ['Set as Default Browser', 'defaultBrowser', ''],
   ['Next Space', 'nextSpace', 'Ctrl Alt →'], ['Previous Space', 'prevSpace', 'Ctrl Alt ←'], ['Zoom In', 'zoomIn', 'Ctrl ='], ['Zoom Out', 'zoomOut', 'Ctrl -'],
   ['Actual Size', 'zoomReset', 'Ctrl 0'], ['Hard Reload', 'hardReload', 'Ctrl Shift R'], ['Full Screen', 'fullscreen', 'F11'],
+  ['New Easel', 'newEasel', 'Ctrl Shift E'], ['Capture to Easel', 'captureToEasel', 'Ctrl Shift 2'], ['Boost This Site', 'editBoost', 'Ctrl Shift B'],
+  ['Turn Boost On or Off', 'toggleBoost', ''], ['Chrome Web Store: Add Extensions', 'webStore', ''], ['Check for Updates', 'checkUpdates', ''],
 ].map(([title, action, keys]) => ({ kind: 'action', title, action, keys }));
 
 let mode = 'new';

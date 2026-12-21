@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const hostOf = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u || ''; } };
+const hostOf = (u) => { if (/^cra:\/\/easel/.test(u || '')) return 'Easel'; try { return new URL(u).host.replace(/^www\./, ''); } catch { return u || ''; } };
 
 let S = null; // last state from main
 let renaming = null; // { id } or { spaceId }
@@ -79,15 +79,16 @@ $('findClose').onclick = () => cra.cmd('closeFind');
 let toastTimer;
 function toast(t) {
   const el = $('toast');
-  el.innerHTML = esc(t.text) + (t.file ? ' <button data-a="open">Open</button><button data-a="show">Show in folder</button>' : '');
+  el.innerHTML = esc(t.text) + (t.file ? ' <button data-a="open">Open</button><button data-a="show">Show in folder</button>' : '') + (t.action ? ` <button data-a="act">${esc(t.actionLabel || 'OK')}</button>` : '');
   el.hidden = false;
   el.onclick = (e) => {
     const a = e.target.dataset.a;
     if (a === 'open') cra.cmd('openDownload', t.file);
     if (a === 'show') cra.cmd('revealDownload', t.file);
+    if (a === 'act') cra.cmd(t.action);
   };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, t.file ? 7000 : 2500);
+  toastTimer = setTimeout(() => { el.hidden = true; }, t.file || t.action ? 9000 : 2500);
 }
 
 // ---------- render ----------
@@ -107,7 +108,12 @@ function render() {
   $('btnBack').disabled = !S.canGoBack;
   $('btnForward').disabled = !S.canGoForward;
   $('btnReload').innerHTML = live.loading ? ICONS.stop : ICONS.reload;
-  $('urlpill').innerHTML = active ? `${/^https:/.test(active.url) ? ICONS.lock : ''}<span class="host">${esc(hostOf(active.url))}</span>` : '<span>Search or enter address…</span>';
+  const boost = S.activeBoost && S.boosts.find((b) => b.id === S.activeBoost);
+  $('urlpill').innerHTML = active ? `${/^https:/.test(active.url) ? ICONS.lock : ''}<span class="host">${esc(hostOf(active.url))}</span>`
+    + (boost ? `<span class="boost${boost.enabled ? '' : ' off'}" data-a="boost" title="Boost: click to edit, right-click to turn ${boost.enabled ? 'off' : 'on'}">⚡</span>` : '') : '<span>Search or enter address…</span>';
+  const bolt = $('urlpill').querySelector('[data-a="boost"]');
+  if (bolt) { bolt.onclick = (e) => { e.stopPropagation(); cra.cmd('editBoost', boost.id); }; bolt.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); cra.cmd('toggleBoost', boost.id); }; }
+  document.body.classList.toggle('private', !!S.isPrivate);
   $('pagetitle').innerHTML = active ? esc(active.customTitle || active.title) : '';
   $('empty').hidden = !!active;
   $('btnImportEmpty').hidden = S.isPrivate || S.spaces.some((s) => s.pinned.length || s.today.length) || S.favorites.length > 0;
@@ -340,13 +346,15 @@ function dropZone(el, target) {
 function renderPanel() {
   const el = $('panel');
   el.className = 'panel';
+  if (panel === 'library' && libraryTab === 'easels') return renderEasels(el);
+  if (panel === 'library' && libraryTab === 'boosts') return renderBoosts(el);
   if (panel === 'library') {
     const q = libraryFilter.toLowerCase();
     const rows = S.archive.map((a, i) => ({ a, i })).filter(({ a }) => !q || (a.title || '').toLowerCase().includes(q) || a.url.toLowerCase().includes(q)).slice(0, 200);
-    el.innerHTML = `<div class="panel-head"><button class="icon" id="pBack">${ICONS.back}</button>Archive<span class="grow"></span>${S.archive.length ? '<button class="icon" id="pClear" title="Empty the archive">' + ICONS.close + '</button>' : ''}</div>
+    el.innerHTML = `${libraryHead('archive')}${S.archive.length ? '<div class="btn-row"><button id="pClear">Empty the archive</button></div>' : ''}
       <input type="search" id="pFilter" placeholder="Search the archive" value="${esc(libraryFilter)}">
       ${rows.length ? rows.map(({ a, i }) => `<div class="arch" data-i="${i}" title="${esc(a.url)}">${favicon(a)}<div class="t"><div>${esc(a.title || a.url)}</div><div class="u">${esc(hostOf(a.url))} · ${esc(a.spaceTitle || '')} · ${ago(a.archivedAt)}</div></div></div>`).join('') : '<p class="dim" style="padding:8px">Closed and auto-archived Today tabs show up here.</p>'}`;
-    $('pBack').onclick = () => togglePanel('library');
+    wireLibraryHead();
     const f = $('pFilter');
     f.oninput = () => { libraryFilter = f.value; render(); const g = $('pFilter'); g.focus(); g.setSelectionRange(g.value.length, g.value.length); };
     if ($('pClear')) $('pClear').onclick = () => cra.cmd('clearArchive');
@@ -359,17 +367,70 @@ function renderPanel() {
     <div class="setting"><label>Import</label><button class="btn" id="sImport">Import from Arc…</button><p>Reads Arc for Windows' sidebar by itself, or a StorableSidebar.json you pick (from a Mac: ~/Library/Application Support/Arc).</p></div>
     <div class="setting"><label>Archive Today tabs after</label><select id="sArchive">${opt(0, st.archiveAfterHours, 'Never')}${opt(12, st.archiveAfterHours, '12 hours')}${opt(24, st.archiveAfterHours, '24 hours')}${opt(168, st.archiveAfterHours, '7 days')}${opt(720, st.archiveAfterHours, '30 days')}</select></div>
     <div class="setting"><label>Search engine</label><select id="sEngine">${opt('google', st.searchEngine, 'Google')}${opt('duckduckgo', st.searchEngine, 'DuckDuckGo')}${opt('bing', st.searchEngine, 'Bing')}${opt('kagi', st.searchEngine, 'Kagi')}${opt('ecosia', st.searchEngine, 'Ecosia')}</select></div>
-    <div class="setting"><label>Extensions</label><button class="btn" id="sExt">Load unpacked extension…</button><p>${(st.extensions || []).length} loaded. Chrome Web Store installs aren't supported yet in this preview.</p></div>
+    <div class="setting"><label>Extensions</label>
+      <button class="btn" id="sStore">Open the Chrome Web Store</button>
+      <p>Add any extension with its “Add to Chrome” button. Their buttons show at the bottom of the sidebar.</p>
+      ${(S.extensions || []).map((x) => `<div class="arch" style="height:32px"><div class="t"><div>${esc(x.name)} <span class="dim">${esc(x.version)}</span></div></div><button class="icon mini" data-ext="${esc(x.id)}" title="Remove">${ICONS.close}</button></div>`).join('')}
+      <button class="btn" id="sExt" style="margin-top:6px">Load unpacked extension…</button></div>
+    <div class="setting"><label>Updates</label><button class="btn" id="sUpdate">${updateLabel(S.update)}</button><p>${esc(updateHint(S.update))}</p></div>
     <div class="setting"><label>Default browser</label><button class="btn" id="sDefault">Open Windows default apps…</button><p>Links from other apps open in a Little Window.</p></div>
     <div class="setting"><label>Windows</label><button class="btn" id="sPrivate">New private window (Ctrl+Shift+N)</button></div>
     <div class="setting"><p>Cra for Windows ${esc(S.version)} (preview) · MIT · crabrowser.app</p></div>`;
   $('pBack').onclick = () => togglePanel('settings');
   $('sImport').onclick = () => cra.cmd('importArc');
   $('sExt').onclick = () => cra.cmd('loadExtension');
+  $('sStore').onclick = () => cra.cmd('webStore');
+  $('sUpdate').onclick = () => cra.cmd(S.update && S.update.state === 'ready' ? 'installUpdate' : 'checkUpdates');
+  el.querySelectorAll('[data-ext]').forEach((b) => { b.onclick = () => cra.cmd('uninstallExtension', b.dataset.ext); });
   $('sDefault').onclick = () => cra.cmd('defaultBrowser');
   $('sPrivate').onclick = () => cra.cmd('privateWindow');
   $('sArchive').onchange = (e) => cra.cmd('setSetting', 'archiveAfterHours', Number(e.target.value));
   $('sEngine').onchange = (e) => cra.cmd('setSetting', 'searchEngine', e.target.value);
+}
+
+let libraryTab = 'archive';
+function libraryHead(on) {
+  const tab = (k, label) => `<button data-tab="${k}" class="${on === k ? 'on' : ''}">${label}</button>`;
+  return `<div class="panel-head"><button class="icon" id="pBack">${ICONS.back}</button>Library</div><div class="tabs">${tab('archive', 'Archive')}${tab('easels', 'Easels')}${tab('boosts', 'Boosts')}</div>`;
+}
+function wireLibraryHead() {
+  $('pBack').onclick = () => togglePanel('library');
+  document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { libraryTab = b.dataset.tab; render(); }; });
+}
+function renderEasels(el) {
+  el.innerHTML = `${libraryHead('easels')}<div class="btn-row"><button id="eNew">+ New Easel</button><button id="eCap" title="Ctrl+Shift+2">Capture page</button></div>
+    ${S.easels.length ? S.easels.map((e) => `<div class="arch" data-easel="${esc(e.id)}"><span class="letter">E</span><div class="t"><div>${esc(e.title)}</div><div class="u">${e.count} item${e.count === 1 ? '' : 's'} · ${ago(e.createdAt)}</div></div><button class="icon mini" data-del="${esc(e.id)}" title="Delete">${ICONS.close}</button></div>`).join('')
+      : '<p class="dim" style="padding:8px">Easels hold captures, pictures, links and notes. Ctrl+Shift+2 on a page pins what it shows.</p>'}`;
+  wireLibraryHead();
+  $('eNew').onclick = () => cra.cmd('newEasel');
+  $('eCap').onclick = () => cra.cmd('captureToEasel');
+  el.querySelectorAll('[data-easel]').forEach((r) => { r.onclick = (ev) => { if (ev.target.closest('[data-del]')) return; cra.cmd('openEasel', r.dataset.easel); }; });
+  el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => cra.cmd('deleteEasel', b.dataset.del); });
+}
+function renderBoosts(el) {
+  el.innerHTML = `${libraryHead('boosts')}<div class="btn-row"><button id="bNew" title="Ctrl+Shift+B">⚡ Boost this site</button></div>
+    ${S.boosts.length ? S.boosts.map((b) => `<div class="arch" data-boost="${esc(b.id)}"><span style="color:${b.enabled ? '#FFD45C' : 'var(--dim)'}">⚡</span><div class="t"><div>${esc(b.name || b.host)}</div><div class="u">${esc(b.host)} · ${b.enabled ? 'on' : 'off'}</div></div><button class="icon mini" data-toggle="${esc(b.id)}" title="Turn ${b.enabled ? 'off' : 'on'}">${b.enabled ? '●' : '○'}</button><button class="icon mini" data-del="${esc(b.id)}" title="Delete">${ICONS.close}</button></div>`).join('')
+      : '<p class="dim" style="padding:8px">A Boost changes a site for you: colours, font, hidden elements, your own CSS and JavaScript.</p>'}`;
+  wireLibraryHead();
+  $('bNew').onclick = () => cra.cmd('editBoost');
+  el.querySelectorAll('[data-boost]').forEach((r) => { r.onclick = (ev) => { if (ev.target.closest('[data-del],[data-toggle]')) return; cra.cmd('editBoost', r.dataset.boost); }; });
+  el.querySelectorAll('[data-toggle]').forEach((b) => { b.onclick = () => cra.cmd('toggleBoost', b.dataset.toggle); });
+  el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => cra.cmd('deleteBoost', b.dataset.del); });
+}
+function updateLabel(u) {
+  if (!u) return 'Check for updates';
+  if (u.state === 'ready') return `Restart to update to ${u.version}`;
+  if (u.state === 'downloading') return `Downloading ${u.version || ''} ${u.percent != null ? u.percent + '%' : ''}`;
+  if (u.state === 'checking') return 'Checking…';
+  return 'Check for updates';
+}
+function updateHint(u) {
+  if (!u) return '';
+  if (u.state === 'dev') return 'Updates only run in the installed app.';
+  if (u.portable) return `Portable ${u.version}: it can't update itself. Install Cra-Setup.exe to get updates.`;
+  if (u.state === 'current') return `Cra ${u.version} is up to date. Checks every 4 hours.`;
+  if (u.state === 'error') return `Couldn't check: ${u.message || 'unknown error'}`;
+  return `Cra ${u.version}. Checks every 4 hours.`;
 }
 
 function ago(t) {

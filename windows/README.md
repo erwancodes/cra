@@ -66,8 +66,27 @@ Your data is `%APPDATA%\Cra\sidebar.json`.
 | Ctrl , | Settings |
 | Ctrl Shift L | Library (archive) |
 
+## Extensions, Boosts, Easels, Peek, updates
+
+- **Chrome Web Store**: open it from Settings (or the command bar) and use “Add to Cra”.
+  Extension buttons sit at the bottom of the sidebar. Built on electron-chrome-web-store and
+  electron-chrome-extensions (both MIT). Electron doesn't run every Chrome API: extensions
+  built on `declarativeNetRequest` (uBlock Origin Lite and other MV3 ad blockers) install but
+  don't block.
+- **Boosts** (Ctrl+Shift+B, or ⚡ in the address pill): colours, dark mode for any site, font,
+  text size and case, Zap to hide an element, your own CSS and JavaScript. Same fields as the
+  Mac's `Boost` where they translate to CSS.
+- **Easels** (Ctrl+Shift+E): a board in a tab (`cra://easel/<id>`) for captures, pictures,
+  links and notes. Ctrl+Shift+2 pins what the page shows to the last easel. Library ▸ Easels.
+- **Peek**: Shift-click a link, or follow a link from a pinned tab or a favorite to another site.
+  Esc closes it, Ctrl+O keeps it as a tab.
+- **Updates**: the installed app (Setup.exe) checks every 4 hours, downloads in the background
+  and asks to restart. The feed is `build.publish` in package.json: a release tagged
+  `windows-latest` holding `latest.yml`, the Setup.exe and its blockmap. The portable exe can't
+  update itself.
+
 ## Not there yet
 
-- Chrome Web Store installs (unpacked extensions load from Settings), and extension buttons.
-- Boosts, Easels, Peek, Live folders, Air Traffic Control, profiles per space, password import.
-- Auto-update and a signed installer.
+- Ad blocking (MV3 blockers need `declarativeNetRequest`).
+- Live folders, Air Traffic Control, profiles per space, password import.
+- A signed installer.
