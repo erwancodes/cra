@@ -1014,6 +1014,8 @@ function setupSession(ses, w) {
   ses.setUserAgent(app.userAgentFallback);
   google.installOnSession(ses);
   handleCraScheme(ses);
+  // Every page: no Windows Security passkey dialog on page load (see page-preload.js).
+  ses.registerPreloadScript({ id: 'cra-page', type: 'frame', filePath: path.join(__dirname, 'page-preload.js') });
   const remember = () => (w.isPrivate ? {} : (state.settings.permissions = state.settings.permissions || {}));
   ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
     if (ALWAYS.has(permission)) return callback(true);
