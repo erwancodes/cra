@@ -19,14 +19,27 @@
   "build": {
     "appId": "app.crabrowser.cra.windows",
     "productName": "Cra",
-    "directories": { "output": "dist", "buildResources": "assets" },
-    "files": ["src/**", "ui/**", "assets/icon.png", "package.json"],
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**",
+      "ui/**",
+      "assets/icon.png",
+      "package.json"
+    ],
     "win": {
       "icon": "assets/icon.ico",
-      "target": ["portable", "nsis"],
+      "target": [
+        "portable",
+        "nsis"
+      ],
       "artifactName": "Cra-${version}-${arch}-${target}.${ext}"
     },
-    "portable": { "artifactName": "Cra-${version}-portable.exe" },
+    "portable": {
+      "artifactName": "Cra-${version}-portable.exe"
+    },
     "nsis": {
       "artifactName": "Cra-${version}-Setup.exe",
       "oneClick": true,
@@ -34,7 +47,18 @@
       "createDesktopShortcut": true
     },
     "protocols": [
-      { "name": "Web page", "schemes": ["http", "https"] }
+      {
+        "name": "Web page",
+        "schemes": [
+          "http",
+          "https"
+        ]
+      }
     ]
+  },
+  "dependencies": {
+    "electron-chrome-extensions": "^4.10.0",
+    "electron-chrome-web-store": "^0.13.0",
+    "electron-updater": "^6.8.11"
   }
 }

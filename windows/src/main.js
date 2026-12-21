@@ -8,6 +8,7 @@ const path = require('path');
 const S = require('./store');
 const { arcSidebarCandidates, planFromSidebar, mergePlan } = require('./arc-import');
 const { chordOf, SHORTCUTS } = require('./shortcuts');
+const google = require('./google-signin');
 
 const UI = (f) => path.join(__dirname, '..', 'ui', f);
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -671,6 +672,7 @@ function setupSession(ses, w) {
   if (sessionsDone.has(ses)) return;
   sessionsDone.add(ses);
   ses.setUserAgent(app.userAgentFallback);
+  google.installOnSession(ses);
   const remember = () => (w.isPrivate ? {} : (state.settings.permissions = state.settings.permissions || {}));
   ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
     if (ALWAYS.has(permission)) return callback(true);
@@ -808,6 +810,8 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { saveNow(); app.quit(); });
 app.on('before-quit', () => saveNow());
 app.on('web-contents-created', (_e, wc) => {
+  // Every page, popups included, turns Firefox on Google's sign-in pages (google-signin.js).
+  google.watchContents(wc, app.userAgentFallback);
   // Popup windows a page opens (sign-in flows) get the same keys for closing and devtools.
   wc.on('will-attach-webview', (ev) => ev.preventDefault());
 });
