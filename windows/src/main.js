@@ -11,7 +11,7 @@ const { chordOf, SHORTCUTS } = require('./shortcuts');
 
 const UI = (f) => path.join(__dirname, '..', 'ui', f);
 const PRELOAD = path.join(__dirname, 'preload.js');
-const ICON = path.join(__dirname, '..', 'build', 'icon.png');
+const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
 const TOP = 40; // the strip above the page: window buttons, the page's address, the find bar
 const GAP = 8;
 

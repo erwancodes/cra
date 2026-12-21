@@ -19,10 +19,10 @@
   "build": {
     "appId": "app.crabrowser.cra.windows",
     "productName": "Cra",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["src/**", "ui/**", "build/icon.png", "package.json"],
+    "directories": { "output": "dist", "buildResources": "assets" },
+    "files": ["src/**", "ui/**", "assets/icon.png", "package.json"],
     "win": {
-      "icon": "build/icon.ico",
+      "icon": "assets/icon.ico",
       "target": ["portable", "nsis"],
       "artifactName": "Cra-${version}-${arch}-${target}.${ext}"
     },
