@@ -1,7 +1,7 @@
 {
   "name": "cra-windows",
   "productName": "Cra",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Cra for Windows: spaces, pinned tabs, favorites, command bar, split view and Little Windows, with your Arc sidebar imported.",
   "main": "src/main.js",
   "license": "MIT",

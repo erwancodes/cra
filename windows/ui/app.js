@@ -151,13 +151,29 @@ function renderFavorites(sp) {
 function renderSpaceHeader(sp) {
   const el = $('spaceHeader');
   if (renaming && renaming.spaceId === sp.id) {
-    el.innerHTML = `<input id="spaceEmoji" style="flex:0 0 34px;text-align:center" maxlength="4" value="${esc(sp.emoji)}" placeholder="🙂"><input id="spaceTitle" value="${esc(sp.title)}">`;
-    const t = $('spaceTitle'); t.focus(); t.select();
-    const done = (ok) => { const title = $('spaceTitle').value; const emoji = $('spaceEmoji').value; renaming = null; if (ok) cra.cmd('renameSpace', sp.id, title, emoji); flush(); };
-    el.querySelectorAll('input').forEach((i) => {
-      i.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
-      i.onblur = () => setTimeout(() => { if (renaming && !el.contains(document.activeElement)) done(true); }, 0);
-    });
+    // The icon button opens a picker under the header: a search field and a grid of emojis.
+    // State updates wait while renaming (see 'state' above), so this DOM is built once.
+    let emoji = sp.emoji || '';
+    el.innerHTML = `<button id="spaceEmoji" class="emoji-btn" title="Choose an icon"></button><input id="spaceTitle" value="${esc(sp.title)}">
+      <div id="emojiPicker" hidden><input id="emojiSearch" placeholder="Search, or type an emoji"><div class="emoji-grid"></div><button class="emoji-none">No icon</button></div>`;
+    const t = $('spaceTitle'), btn = $('spaceEmoji'), picker = $('emojiPicker'), search = $('emojiSearch'), grid = picker.querySelector('.emoji-grid');
+    const showEmoji = () => { btn.innerHTML = emoji ? esc(emoji) : '<span class="d"></span>'; };
+    const fill = () => { grid.innerHTML = findEmojis(search.value).map((e) => `<button data-e="${esc(e)}">${esc(e)}</button>`).join(''); };
+    const choose = (e) => { emoji = e; showEmoji(); picker.hidden = true; t.focus(); };
+    showEmoji(); t.focus(); t.select();
+    const done = (ok) => { if (!renaming) return; const title = t.value; renaming = null; if (ok) cra.cmd('renameSpace', sp.id, title, emoji); flush(); };
+    // Clicks in the picker keep the focus where it is, so the rename doesn't end on blur.
+    btn.onmousedown = picker.onmousedown = (e) => { if (e.target !== search) e.preventDefault(); };
+    btn.onclick = () => { picker.hidden = !picker.hidden; if (picker.hidden) t.focus(); else { search.value = ''; fill(); search.focus(); } };
+    grid.onclick = (e) => { const b = e.target.closest('[data-e]'); if (b) choose(b.dataset.e); };
+    picker.querySelector('.emoji-none').onclick = () => choose('');
+    search.oninput = fill;
+    search.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); const first = grid.querySelector('[data-e]'); if (first) choose(first.dataset.e); }
+      if (e.key === 'Escape') { e.preventDefault(); picker.hidden = true; t.focus(); }
+    };
+    t.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+    [t, search].forEach((i) => { i.onblur = () => setTimeout(() => { if (renaming && !el.contains(document.activeElement)) done(true); }, 0); });
     return;
   }
   el.innerHTML = `${sp.emoji ? `<span class="emoji">${esc(sp.emoji)}</span>` : ''}<span class="title">${esc(sp.title)}</span>${S.isPrivate ? '<span class="private-badge">Private</span>' : ''}`;

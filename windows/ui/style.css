@@ -51,7 +51,21 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #spaceHeader:hover { background: var(--hover); }
 #spaceHeader .emoji { font-size: 15px; }
 #spaceHeader .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#spaceHeader input { flex: 1; background: var(--card); border: 0; border-radius: 6px; padding: 3px 6px; outline: none; }
+#spaceHeader input { flex: 1; min-width: 0; background: var(--card); border: 0; border-radius: 6px; padding: 3px 6px; outline: none; }
+#spaceHeader { position: relative; }
+#spaceHeader .emoji-btn { flex: none; width: 26px; height: 24px; border-radius: 6px; background: var(--card); font-size: 15px; display: flex; align-items: center; justify-content: center; }
+#spaceHeader .emoji-btn:hover { background: var(--active); }
+#spaceHeader .emoji-btn .d { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+#emojiPicker { position: absolute; top: 32px; left: 0; right: 0; z-index: 10; padding: 8px; border-radius: 10px; background: #2A2B31; box-shadow: 0 8px 24px rgba(0,0,0,.35); font-weight: 400; color: var(--fg); }
+body.light #emojiPicker { background: #F4F4F6; }
+#emojiPicker #emojiSearch { width: 100%; flex: none; margin-bottom: 6px; }
+#emojiPicker .emoji-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); max-height: 196px; overflow-y: auto; overflow-x: hidden; }
+#emojiPicker .emoji-grid::-webkit-scrollbar { width: 6px; }
+#emojiPicker .emoji-grid::-webkit-scrollbar-thumb { background: var(--active); border-radius: 3px; }
+#emojiPicker .emoji-grid button { height: 28px; padding: 0; font-size: 17px; border-radius: 6px; }
+#emojiPicker .emoji-grid button:hover { background: var(--hover); }
+#emojiPicker .emoji-none { width: 100%; margin-top: 6px; padding: 4px; border-radius: 6px; color: var(--dim); }
+#emojiPicker .emoji-none:hover { background: var(--hover); color: var(--fg); }
 .private-badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #6944AE; color: #fff; }
 
 #scroller { flex: 1; overflow-y: auto; overflow-x: hidden; margin-right: -4px; padding-right: 4px; }
