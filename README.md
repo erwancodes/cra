@@ -15,6 +15,10 @@
   <a href="windows/README.md">Build it yourself</a>
 </p>
 
+> [!WARNING]
+> **Estran is a stopgap.** The Cra project plans its own Windows version, with no date yet. Once it
+> is out, Estran will be obsolete, and you should move to [Cra](https://github.com/crabrowser/cra).
+
 > [!IMPORTANT]
 > Estran isn't made, reviewed or supported by the Cra project. Please report its problems
 > [here](https://github.com/erwancodes/cra/issues), not to Cra. On a Mac or an iPhone, use
