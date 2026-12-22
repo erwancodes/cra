@@ -16,11 +16,11 @@ function destination(fromUrl, toUrl) {
   return /^[a-z][a-z0-9+.-]*:/i.test(toUrl || '') ? 'app' : 'no';
 }
 
-// Cra's own pages get the bridge (preload.js) when their tab is made, so an address typed over
+// Estran's own pages get the bridge (preload.js) when their tab is made, so an address typed over
 // one opens in a tab of its own: a web page must never load where the bridge is.
 function staysInTab(currentUrl, nextUrl) { return !isInternal(currentUrl) && !isInternal(nextUrl); }
 
-// The address Windows starts Cra with: a link, or a web page's file opened from Explorer.
+// The address Windows starts Estran with: a link, or a web page's file opened from Explorer.
 function addressIn(argv) {
   for (const a of argv.slice(1)) {
     if (/^(https?|file):/i.test(a)) return a;

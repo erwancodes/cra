@@ -1,5 +1,5 @@
 'use strict';
-// The bridge for Cra's own pages (sidebar, command bar, Peek bar, Boost editor, Easels).
+// The bridge for Estran's own pages (sidebar, command bar, Peek bar, Boost editor, Easels).
 // Web pages never get it: tabs load it only for cra:// pages, and main.js checks the sender.
 const { contextBridge, ipcRenderer } = require('electron');
 

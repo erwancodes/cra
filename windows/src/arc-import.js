@@ -1,5 +1,5 @@
 'use strict';
-// Arc's StorableSidebar.json (Arc for Windows or a copy from a Mac) as Cra spaces.
+// Arc's StorableSidebar.json (Arc for Windows or a copy from a Mac) as Estran spaces.
 // Same reading as the Mac app's ArcImporter.plan (Sources/Cra/Services/Import/Importers.swift):
 // the spaces container holding the most items, pinned and unpinned containers per space,
 // topApps containers as favorites, folders and split views.

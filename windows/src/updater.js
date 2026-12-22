@@ -1,5 +1,5 @@
 'use strict';
-// Updates for the installed app (Cra-…-Setup.exe), with electron-updater (MIT): checks at launch
+// Updates for the installed app (Estran-…-Setup.exe), with electron-updater (MIT): checks at launch
 // and every four hours, downloads in the background, and asks to restart once it's ready.
 // The portable exe can't replace itself, so it only says a new version exists.
 

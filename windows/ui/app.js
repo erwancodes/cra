@@ -117,7 +117,7 @@ function render() {
   $('pagetitle').innerHTML = active ? esc(active.customTitle || active.title) : '';
   $('empty').hidden = !!active;
   $('btnImportEmpty').hidden = S.isPrivate || S.spaces.some((s) => s.pinned.length || s.today.length) || S.favorites.length > 0;
-  document.title = active ? `${active.customTitle || active.title} - Cra` : 'Cra';
+  document.title = active ? `${active.customTitle || active.title} - Estran` : 'Estran';
 
   renderFavorites(sp);
   renderSpaceHeader(sp);
@@ -393,7 +393,7 @@ function renderPanel() {
     <div class="setting"><label>Updates</label><button class="btn" id="sUpdate">${updateLabel(S.update)}</button><p>${esc(updateHint(S.update))}</p></div>
     <div class="setting"><label>Default browser</label><button class="btn" id="sDefault">Open Windows default apps…</button><p>Links from other apps open in a Little Window.</p></div>
     <div class="setting"><label>Windows</label><button class="btn" id="sPrivate">New private window (Ctrl+Shift+N)</button></div>
-    <div class="setting"><p>Cra for Windows ${esc(S.version)} (preview) · MIT · crabrowser.app</p></div>`;
+    <div class="setting"><p>Estran for Windows ${esc(S.version)} · Unofficial port of Cra, not made by the Cra project · MIT<br>Problems and ideas: github.com/erwancodes/cra/issues</p></div>`;
   $('pBack').onclick = () => togglePanel('settings');
   $('sImport').onclick = () => cra.cmd('importArc');
   $('sExt').onclick = () => cra.cmd('loadExtension');
@@ -438,7 +438,7 @@ function renderBoosts(el) {
 }
 function adblockHint(a) {
   if (a.level === 'off') return 'Pages show their ads.';
-  if (a.state === 'error') return "Couldn't read the block lists. Cra tries again at the next launch.";
+  if (a.state === 'error') return "Couldn't read the block lists. Estran tries again at the next launch.";
   const what = a.level === 'strict' ? 'Catches more. Now and then a page needs it paused.' : "Rarely gets in a page's way.";
   return `${what} ${a.rules ? `${a.rules.toLocaleString('en-US')} rules from ${a.lists} lists.` : 'Getting the lists…'} Right-click a page to pause it there.`;
 }
@@ -452,11 +452,11 @@ function updateLabel(u) {
 function updateHint(u) {
   if (!u) return '';
   if (u.state === 'dev') return 'Updates only run in the installed app.';
-  if (u.state === 'off') return `Cra ${u.version}. This build doesn't update itself.`;
-  if (u.portable) return `Portable ${u.version}: it can't update itself. Install Cra-Setup.exe to get updates.`;
-  if (u.state === 'current') return `Cra ${u.version} is up to date. Checks every 4 hours.`;
+  if (u.state === 'off') return `Estran ${u.version}. This build doesn't update itself.`;
+  if (u.portable) return `Portable ${u.version}: it can't update itself. Install Estran-Setup.exe to get updates.`;
+  if (u.state === 'current') return `Estran ${u.version} is up to date. Checks every 4 hours.`;
   if (u.state === 'error') return `Couldn't check: ${u.message || 'unknown error'}`;
-  return `Cra ${u.version}. Checks every 4 hours.`;
+  return `Estran ${u.version}. Checks every 4 hours.`;
 }
 
 function ago(t) {

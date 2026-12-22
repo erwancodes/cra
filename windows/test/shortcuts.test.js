@@ -8,7 +8,7 @@ const action = (...a) => SHORTCUTS[ctrl(...a)];
 
 test('on AZERTY, Ctrl+A and Ctrl+Z are left to the page, and Ctrl+W closes the tab', () => {
   assert.equal(ctrl('KeyQ', 'a'), 'Ctrl+A');
-  assert.equal(action('KeyQ', 'a'), undefined, 'Ctrl+A quit Cra');
+  assert.equal(action('KeyQ', 'a'), undefined, 'Ctrl+A quit Estran');
   assert.equal(action('KeyW', 'z'), undefined, 'Ctrl+Z closed the tab');
   assert.equal(action('KeyZ', 'w'), 'closeActive');
   assert.equal(action('KeyA', 'q'), 'quit');

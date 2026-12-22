@@ -1,6 +1,6 @@
 'use strict';
 // Drives the real app for test/app/*.app.js: its own data folder and a web server on this PC, so a
-// run touches neither your Cra nor the network. *.test names all lead to that server.
+// run touches neither your Estran nor the network. *.test names all lead to that server.
 
 const fs = require('fs');
 const http = require('http');

@@ -1,7 +1,7 @@
 'use strict';
 // Google refuses to sign in from browsers built on Electron ("This browser or app may not be
 // secure"), whatever the user agent says, but lets Firefox in. On Google's sign-in pages only,
-// Cra introduces itself as Firefox: the request headers (no Chromium client hints) and the
+// Estran introduces itself as Firefox: the request headers (no Chromium client hints) and the
 // page's own navigator.userAgent. Everywhere else it stays Chrome.
 
 const major = String(process.versions.chrome || '140').split('.')[0];

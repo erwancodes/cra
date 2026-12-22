@@ -1,5 +1,5 @@
 'use strict';
-// Cra for Windows: the window, its tabs (one WebContentsView each), the command bar overlay,
+// Estran for Windows: the window, its tabs (one WebContentsView each), the command bar overlay,
 // Little Windows and private windows. Decisions about the sidebar live in store.js.
 
 const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, shell, dialog, clipboard, protocol, net } = require('electron');
@@ -15,6 +15,7 @@ const X = require('./extensions');
 const updater = require('./updater');
 const P = require('./permissions');
 const datafile = require('./datafile');
+const { dataFolder } = require('./olddata');
 const adblock = require('./adblock');
 const { togglePause, isPaused, hostOf: siteOf } = require('./filter-lists');
 const { isInternal, destination, staysInTab, addressIn } = require('./links');
@@ -25,14 +26,15 @@ const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
 const TOP = 40; // the strip above the page: window buttons, the page's address, the find bar
 const GAP = 8;
 
-app.setName('Cra');
-if (process.platform === 'win32') app.setAppUserModelId('app.crabrowser.cra.windows');
+app.setName('Estran');
+if (process.platform === 'win32') app.setAppUserModelId('com.erwancodes.estran');
+if (process.platform === 'win32' && !app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', dataFolder(app.getPath('appData')));
 // Sites see Chrome, not Electron: Google sign-in and others refuse "embedded" browsers.
-app.userAgentFallback = app.userAgentFallback.replace(/ Electron\/\S+/, '').replace(/ (Cra|cra-windows)\/\S+/i, '');
+app.userAgentFallback = app.userAgentFallback.replace(/ Electron\/\S+/, '').replace(/ Estran\/\S+/i, '');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
-// cra:// serves Cra's own pages that live in tabs (Easels) and the pictures pinned on them.
+// cra:// serves Estran's own pages that live in tabs (Easels) and the pictures pinned on them.
 protocol.registerSchemesAsPrivileged([{ scheme: 'cra', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const easelDir = () => path.join(app.getPath('userData'), 'easels');
 function handleCraScheme(ses) {
@@ -72,8 +74,8 @@ function tellDataProblem(win) {
   const { restored, kept } = dataProblem;
   dataProblem = null;
   dialog.showMessageBox(win, {
-    type: 'warning', message: restored ? 'Cra brought back your last good sidebar' : "Cra couldn't read your sidebar",
-    detail: `${restored ? 'sidebar.json was damaged, so Cra opened the copy from the last launch.' : 'sidebar.json was damaged and there was no earlier copy, so Cra starts empty.'}${kept ? `\n\nThe damaged file is kept at ${kept}` : ''}`,
+    type: 'warning', message: restored ? 'Estran brought back your last good sidebar' : "Estran couldn't read your sidebar",
+    detail: `${restored ? 'sidebar.json was damaged, so Estran opened the copy from the last launch.' : 'sidebar.json was damaged and there was no earlier copy, so Estran starts empty.'}${kept ? `\n\nThe damaged file is kept at ${kept}` : ''}`,
   });
 }
 function save() {
@@ -134,12 +136,12 @@ class CraWindow {
     const b = (!isPrivate && state.settings.bounds) || { width: 1400, height: 900 };
     const theme = this.space().theme;
     this.win = new BrowserWindow({
-      ...b, minWidth: 640, minHeight: 420, show: false, title: isPrivate ? 'Cra (Private)' : 'Cra',
+      ...b, minWidth: 640, minHeight: 420, show: false, title: isPrivate ? 'Estran (Private)' : 'Estran',
       icon: ICON, backgroundColor: theme.colors[0], autoHideMenuBar: true,
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: '#00000000', symbolColor: theme.appearance === 'light' ? '#222' : '#eee', height: TOP },
       // Not sandboxed: the sidebar's preload loads the extension buttons (<browser-action-list>).
-      // It only ever shows Cra's own files.
+      // It only ever shows Estran's own files.
       webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
     });
     if (!isPrivate && state.settings.maximized) this.win.maximize();
@@ -249,7 +251,7 @@ class CraWindow {
     if (!at || at.item.type !== 'tab') return null;
     const tab = at.item;
     const internal = isInternal(tab.url);
-    // Cra's own pages (Easels) get the bridge; web pages never do.
+    // Estran's own pages (Easels) get the bridge; web pages never do.
     const v = new WebContentsView({ webPreferences: { session: this.session, sandbox: true, contextIsolation: true, spellcheck: true, ...(internal ? { preload: PRELOAD } : {}) } });
     v.setBackgroundColor(internal ? '#F4F2EE' : '#FFFFFF');
     this.views.set(id, v);
@@ -303,7 +305,7 @@ class CraWindow {
     });
     wc.on('dom-ready', () => { this.applyBoosts(wc); runBoostScripts(wc); });
     wc.on('will-navigate', (e, url) => {
-      // An Easel never turns into a web page: links on it open as tabs. A web page never opens Cra's own.
+      // An Easel never turns into a web page: links on it open as tabs. A web page never opens Estran's own.
       if (isInternal(wc.getURL()) === isInternal(url)) return;
       e.preventDefault();
       if (isInternal(wc.getURL())) this.openUrl(url);
@@ -313,7 +315,7 @@ class CraWindow {
     wc.on('found-in-page', (_e, r) => { if (id === this.activeTabId()) this.send('find', { open: true, matches: r.matches, active: r.activeMatchOrdinal }); });
     wc.on('context-menu', (_e, p) => this.pageMenu(wc, p));
     wc.on('focus', () => { if (this.split && (this.split.a === id || this.split.b === id) && this.activeTabId() !== id) { this.space().activeTabId = id; this.sendState(); } });
-    // A page that closes itself takes its tab along. One that Cra closes has no owner by then.
+    // A page that closes itself takes its tab along. One that Estran closes has no owner by then.
     const wcId = wc.id;
     wc.on('destroyed', () => { boostKeys.delete(wcId); if (owners.delete(wcId) && !this.win.isDestroyed()) this.closeTab(id); });
     wc.on('render-process-gone', () => { live().crashed = true; this.sendState(); });
@@ -706,10 +708,10 @@ class CraWindow {
       case 'settings': return this.send('panel', 'settings');
       case 'importArc': return this.importArc(a[0]);
       case 'loadExtension': return this.loadExtension();
-      // Windows 11 opens on Cra itself, which the installer registered (installer/installer.nsh).
+      // Windows 11 opens on Estran itself, which the installer registered (installer/installer.nsh).
       case 'defaultBrowser': {
         const forMe = process.execPath.toLowerCase().startsWith(String(process.env.LOCALAPPDATA).toLowerCase());
-        return shell.openExternal(`ms-settings:defaultapps?${forMe ? 'registeredAppUser' : 'registeredAppMachine'}=Cra`);
+        return shell.openExternal(`ms-settings:defaultapps?${forMe ? 'registeredAppUser' : 'registeredAppMachine'}=Estran`);
       }
       case 'setSetting': this.state.settings[a[0]] = a[1]; this.changed(); if (a[0] === 'adBlock') adblock.update(); return;
       case 'toggleAdPause': return this.toggleAdPause(wc);
@@ -1121,7 +1123,7 @@ function setupSession(ses, w) {
 // ---------- Little Windows ----------
 function openLittle(url) {
   const lw = new BrowserWindow({
-    width: 900, height: 680, minWidth: 360, minHeight: 300, icon: ICON, title: 'Cra', backgroundColor: '#1E1F24', show: false,
+    width: 900, height: 680, minWidth: 360, minHeight: 300, icon: ICON, title: 'Estran', backgroundColor: '#1E1F24', show: false,
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#EEEEEE', height: 36 }, autoHideMenuBar: true,
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
   });
@@ -1172,7 +1174,7 @@ ipcMain.handle('cra:cmd', (e, name, ...args) => {
     return null;
   }
   const w = o.w;
-  // Cra's own pages in tabs (Easels) only reach their easel's commands.
+  // Estran's own pages in tabs (Easels) only reach their easel's commands.
   if (o.tabId || o.peekPage) {
     const url = e.sender.getURL();
     if (!isInternal(url) || !/^easel[A-Z]/.test(name)) return null;
@@ -1244,8 +1246,8 @@ app.whenReady().then(async () => {
   m.win.once('show', () => tellDataProblem(m.win));
   updater.startUpdater((st) => {
     for (const w of windows) w.sendState();
-    if (st.state === 'ready' && mainWindow) mainWindow.send('toast', { text: `Cra ${st.version} is ready`, action: 'installUpdate', actionLabel: 'Restart' });
-    if (st.state === 'available-portable' && mainWindow) mainWindow.send('toast', { text: `Cra ${st.version} is out: download it from the releases page` });
+    if (st.state === 'ready' && mainWindow) mainWindow.send('toast', { text: `Estran ${st.version} is ready`, action: 'installUpdate', actionLabel: 'Restart' });
+    if (st.state === 'available-portable' && mainWindow) mainWindow.send('toast', { text: `Estran ${st.version} is out: download it from the releases page` });
   });
   // Today tabs not looked at for a while go to the archive (12 hours unless changed).
   const sweep = () => {

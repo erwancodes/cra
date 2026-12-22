@@ -1,22 +1,21 @@
-# Cra for Windows (preview)
+# Estran
 
-Cra's sidebar on Windows: spaces, pinned tabs that remember where they started, favorites,
-Today tabs that archive themselves, the command bar, split view, Little Windows, private
-windows and Arc's keyboard shortcuts, with your Arc sidebar imported in one go.
+The Windows app: an unofficial port of [Cra](https://github.com/crabrowser/cra), not made by the
+Cra project. What it does and where to download it are in the [main README](../README.md); this one
+is about building and changing it.
 
-The Mac app is Swift on Chrome's own framework and can't run on Windows. This preview is a
-separate app in this folder: Electron (Chromium) for the engine, plain HTML and JavaScript
-for the sidebar, and the same decisions as the Mac app where it made sense to port them:
-the Arc import reads `StorableSidebar.json` the way `ArcImporter.plan` does, and the space
-themes are the Mac presets.
+The Mac app is Swift on Chrome's own framework and can't run on Windows. Estran is a separate app in
+this folder: Electron (Chromium) for the engine, plain HTML and JavaScript for the sidebar, and the
+same decisions as the Mac app where it made sense to port them: the Arc import reads
+`StorableSidebar.json` the way `ArcImporter.plan` does, and the space themes are the Mac presets.
 
 ## Try it
 
-Download `Cra-<version>-portable.exe` (runs without installing) or `Cra-<version>-Setup.exe`
+Download `Estran-<version>-portable.exe` (runs without installing) or `Estran-<version>-Setup.exe`
 from the release. It isn't signed yet, so SmartScreen asks first: More info ▸ Run anyway.
 
-Setup asks whether Cra is for you or for everyone on the PC (you alone needs no administrator),
-and where to put it. Settings ▸ Default browser opens Windows' own page for Cra, where you choose
+Setup asks whether Estran is for you or for everyone on the PC (you alone needs no administrator),
+and where to put it. Settings ▸ Default browser opens Windows' own page for Estran, where you choose
 it. Uninstalling asks before it deletes your data, and keeps it unless you say yes.
 
 ## Build
@@ -27,14 +26,15 @@ npm install
 npm start          # run it on the machine you're on
 npm test           # the decisions (src/ modules without Electron), under plain Node
 npm run test:app   # the real app, on its own data folder and a web server on this PC
-npm run dist       # Cra-…-portable.exe and Cra-…-Setup.exe in dist/
+npm run dist       # Estran-…-portable.exe and Estran-…-Setup.exe in dist/
 npm run dist:test  # a Setup.exe to try, which doesn't update itself
 ```
 
 From Linux or a Mac, build the Windows files with electron-builder's Wine image:
 
 ```sh
-docker run --rm -v "$PWD":/project -w /project electronuserland/builder:wine \
+# from windows/. The whole repository is mounted: the block lists are in ../resources.
+docker run --rm -v "$PWD/..":/project -w /project/windows electronuserland/builder:wine \
   npx electron-builder --win portable nsis --x64 --publish never
 ```
 
@@ -43,18 +43,21 @@ docker run --rm -v "$PWD":/project -w /project electronuserland/builder:wine \
 | File | What it does |
 |---|---|
 | `src/store.js` | The sidebar model, no Electron: spaces, pinning, moving, archiving, history, what the command bar suggests |
-| `src/arc-import.js` | Arc's sidebar (Arc for Windows' own, or a copy from a Mac) as Cra spaces |
+| `src/arc-import.js` | Arc's sidebar (Arc for Windows' own, or a copy from a Mac) as Estran spaces |
 | `src/main.js` | The window, one `WebContentsView` per open tab, the command bar overlay, Little and private windows, permissions and downloads |
 | `src/shortcuts.js` | Arc's keys, matched before a page sees them. A letter goes by what the key types, so they work on AZERTY and QWERTZ |
 | `src/datafile.js` | Reads and writes `sidebar.json`, with the copy it falls back to |
 | `src/permissions.js`, `src/links.js` | What a site may do, and where a link may go |
 | `src/filter-lists.js` | Which block lists each level uses, no Electron |
 | `src/adblock.js`, `src/adblock-build.js` | Downloads the lists, builds the engine off the main thread, blocks requests |
+| `src/olddata.js` | Brings along the data of "Cra for Windows", Estran's name up to 0.2.2 |
 | `ui/` | The sidebar, the command bar and the Little Window bar |
-| `installer/` | What Cra adds to electron-builder's installer |
+| `installer/` | What Estran adds to electron-builder's installer, and the script that draws the icon |
 
-Your data is `%APPDATA%\Cra\sidebar.json`. `sidebar.backup.json` beside it is the copy from the
-last launch: Cra opens that one if the first is damaged, and keeps the damaged file.
+Inside, `cra://`, `persist:cra` and `window.cra` keep their first name: changing them would lose people's data.
+
+Your data is `%APPDATA%\Estran\sidebar.json`. `sidebar.backup.json` beside it is the copy from the
+last launch: Estran opens that one if the first is damaged, and keeps the damaged file.
 
 ## Keys
 
@@ -89,7 +92,7 @@ this PC: the only requests are the downloads of the lists themselves.
 
 ## Extensions, Boosts, Easels, Peek, updates
 
-- **Chrome Web Store**: open it from Settings (or the command bar) and use “Add to Cra”.
+- **Chrome Web Store**: open it from Settings (or the command bar) and use “Add to Estran”.
   Extension buttons sit at the bottom of the sidebar. Built on electron-chrome-web-store and
   electron-chrome-extensions (both MIT). Electron doesn't run every Chrome API: extensions
   built on `declarativeNetRequest` (uBlock Origin Lite and other MV3 ad blockers) install but

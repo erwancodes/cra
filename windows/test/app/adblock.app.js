@@ -54,7 +54,7 @@ describe('adblock', { concurrency: 2 }, () => {
     const c = await launch(t, { pages, files: lists });
     withPort(c); await ready(c);
     assert.equal(await c.side.evaluate('S.adblock.level'), 'standard');
-    assert.ok(await c.side.evaluate('S.adblock.rules') > 20000, 'the lists that ship with Cra');
+    assert.ok(await c.side.evaluate('S.adblock.rules') > 20000, 'the lists that ship with Estran');
     await c.cmd('setSetting', 'adBlock', 'off');
     await ready(c, false);
     const p = await c.open(c.url('news.test'));

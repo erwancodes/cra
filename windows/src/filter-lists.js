@@ -11,7 +11,7 @@ const MAX_AGE = 24 * HOUR;
 const EASYLIST = { id: 'easylist', name: 'EasyList', url: 'https://easylist.to/easylist/easylist.txt' };
 const UBLOCK = { id: 'ublock-filters', name: 'uBlock filters – Ads', url: 'https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt' };
 const QUICK_FIXES = { id: 'ublock-quick-fixes', name: 'uBlock filters – Quick fixes', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt' };
-// These two ship with Cra (resources/blocklist), so blocking works from the first page, offline too.
+// These two ship with Estran (resources/blocklist), so blocking works from the first page, offline too.
 const BUNDLED = [
   { id: 'adaway', name: 'AdAway', bundled: true, take: 'hosts' },
   { id: 'anudeep', name: "Anudeep's Blacklist", bundled: true, take: 'hosts' },

@@ -33,7 +33,7 @@ async function setupExtensions(ses, hooks) {
       const perms = [...(manifest.permissions || []), ...(manifest.host_permissions || [])].filter((p) => typeof p === 'string');
       const r = await dialog.showMessageBox(browserWindow || hooks.window(), {
         type: 'question', buttons: ['Add extension', 'Cancel'], defaultId: 0, cancelId: 1,
-        message: `Add “${localizedName}” to Cra?`,
+        message: `Add “${localizedName}” to Estran?`,
         detail: perms.length ? `It can: ${perms.slice(0, 8).join(', ')}${perms.length > 8 ? '…' : ''}` : undefined,
       });
       if (r.response === 0) setTimeout(() => hooks.changed(), 1500);

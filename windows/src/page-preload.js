@@ -3,7 +3,7 @@
 //
 // Passkeys: sites ask for "conditional" passkeys as their sign-in page loads, which Chrome
 // answers quietly in the username field's autofill list. Electron has no such list and opens
-// Windows Security's "Choose a passkey" dialog straight away, on every visit. So Cra says
+// Windows Security's "Choose a passkey" dialog straight away, on every visit. So Estran says
 // conditional passkeys aren't available, and a conditional request waits until the page
 // cancels it. Passkeys a person asks for (a "Sign in with a passkey" button) work as before.
 

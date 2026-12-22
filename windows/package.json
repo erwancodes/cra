@@ -1,12 +1,12 @@
 {
-  "name": "cra-windows",
-  "productName": "Cra",
-  "version": "0.2.2",
-  "description": "Cra for Windows: spaces, pinned tabs, favorites, command bar, split view and Little Windows, with your Arc sidebar imported.",
+  "name": "estran",
+  "productName": "Estran",
+  "version": "0.3.0",
+  "description": "Estran: an unofficial Windows port of the Cra browser. Spaces, pinned tabs, favorites, a command bar, split view and Little Windows, with your Arc sidebar imported.",
   "main": "src/main.js",
   "license": "MIT",
-  "author": "Cra contributors",
-  "homepage": "https://crabrowser.app",
+  "author": "Erwan (erwancodes) and contributors",
+  "homepage": "https://github.com/erwancodes/cra",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
@@ -20,8 +20,8 @@
     "playwright-core": "1.66.1"
   },
   "build": {
-    "appId": "app.crabrowser.cra.windows",
-    "productName": "Cra",
+    "appId": "com.erwancodes.estran",
+    "productName": "Estran",
     "directories": {
       "output": "dist",
       "buildResources": "assets"
@@ -38,20 +38,21 @@
         "portable",
         "nsis"
       ],
-      "artifactName": "Cra-${version}-${arch}-${target}.${ext}"
+      "artifactName": "Estran-${version}-${arch}-${target}.${ext}"
     },
     "portable": {
-      "artifactName": "Cra-${version}-portable.exe"
+      "artifactName": "Estran-${version}-portable.exe"
     },
     "nsis": {
-      "artifactName": "Cra-${version}-Setup.exe",
+      "guid": "87453817-1379-58e4-8df9-ae36fd678855",
+      "artifactName": "Estran-${version}-Setup.exe",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Cra",
-      "uninstallDisplayName": "Cra",
+      "shortcutName": "Estran",
+      "uninstallDisplayName": "Estran",
       "installerSidebar": "assets/installer-side.bmp",
       "uninstallerSidebar": "assets/installer-side.bmp",
       "include": "installer/installer.nsh",

@@ -10,7 +10,7 @@ const BY_POSITION = {
 };
 
 // The letter a key types names it, not where it sits: on AZERTY the key QWERTY calls Q types A,
-// so by position Ctrl+A (select all) quit Cra and Ctrl+Z (undo) closed the tab.
+// so by position Ctrl+A (select all) quit Estran and Ctrl+Z (undo) closed the tab.
 function keyOf({ code = '', key = '' }) {
   if (NAMED.test(code)) return code;
   // Digits go by position: AZERTY's number row types them only with Shift.
