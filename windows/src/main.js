@@ -13,6 +13,11 @@ const google = require('./google-signin');
 const B = require('./boosts');
 const X = require('./extensions');
 const updater = require('./updater');
+const P = require('./permissions');
+const datafile = require('./datafile');
+const adblock = require('./adblock');
+const { togglePause, isPaused, hostOf: siteOf } = require('./filter-lists');
+const { isInternal, destination, staysInTab, addressIn } = require('./links');
 
 const UI = (f) => path.join(__dirname, '..', 'ui', f);
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -43,15 +48,33 @@ function handleCraScheme(ses) {
   });
 }
 const boostKeys = new Map(); // webContents id -> inserted CSS keys
-const isInternal = (url) => /^cra:/i.test(url || '');
+// Closes a view's page, unless it closed itself: the view then has none.
+function closePage(v) {
+  const wc = v.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  owners.delete(wc.id); boostKeys.delete(wc.id);
+  wc.close();
+}
 
 // ---------- data folder ----------
 let dataFile;
 let state;
 let saveTimer = null;
+let dataProblem = null; // what happened to a sidebar.json that couldn't be read, told once the window is up
 function load() {
   dataFile = path.join(app.getPath('userData'), 'sidebar.json');
-  try { state = S.normalize(JSON.parse(fs.readFileSync(dataFile, 'utf8'))); } catch { state = S.emptyState(); }
+  const { raw, problem } = datafile.read(dataFile);
+  dataProblem = problem;
+  state = S.normalize(raw);
+}
+function tellDataProblem(win) {
+  if (!dataProblem) return;
+  const { restored, kept } = dataProblem;
+  dataProblem = null;
+  dialog.showMessageBox(win, {
+    type: 'warning', message: restored ? 'Cra brought back your last good sidebar' : "Cra couldn't read your sidebar",
+    detail: `${restored ? 'sidebar.json was damaged, so Cra opened the copy from the last launch.' : 'sidebar.json was damaged and there was no earlier copy, so Cra starts empty.'}${kept ? `\n\nThe damaged file is kept at ${kept}` : ''}`,
+  });
 }
 function save() {
   clearTimeout(saveTimer);
@@ -61,9 +84,7 @@ function saveNow() {
   clearTimeout(saveTimer);
   try {
     fs.mkdirSync(path.dirname(dataFile), { recursive: true });
-    const tmp = dataFile + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(state));
-    fs.renameSync(tmp, dataFile);
+    datafile.write(dataFile, state);
   } catch (e) { console.error('save failed', e); }
 }
 
@@ -74,6 +95,15 @@ let mainWindow = null;
 let privateCount = 0;
 
 function hostOf(u) { try { return new URL(u).host; } catch { return u; } }
+// Written into Chromium's own (blank) error page, which keeps the address: loading a page of ours
+// instead put its data: URL in the sidebar, and the tab's address was lost for good.
+function showLoadError(wc, code, desc, url) {
+  const html = `<body style="font:15px system-ui;background:#f6f6f7;color:#333;display:grid;place-items:center;height:100vh;margin:0">
+    <div style="max-width:460px"><h2 style="margin:0 0 8px">Can't open this page</h2><p>${escapeHtml(hostOf(url))}: ${escapeHtml(desc)} (${code})</p><p>Ctrl+R tries again.</p></div></body>`;
+  wc.executeJavaScript(`document.documentElement.innerHTML = ${JSON.stringify(html)}; document.title = ${JSON.stringify(hostOf(url))};`).catch(() => {});
+}
+const onLoadError = (wc) => wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => { if (isMainFrame && code !== -3) showLoadError(wc, code, desc, url); });
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 class CraWindow {
   constructor({ isPrivate = false } = {}) {
@@ -127,7 +157,7 @@ class CraWindow {
       if (!isPrivate) { state.settings.maximized = this.win.isMaximized(); if (!this.win.isMaximized() && !this.win.isFullScreen()) state.settings.bounds = this.win.getBounds(); saveNow(); }
     });
     this.win.on('closed', () => {
-      for (const v of this.views.values()) { owners.delete(v.webContents.id); try { v.webContents.close(); } catch { /* gone */ } }
+      for (const v of this.views.values()) closePage(v);
       if (this.overlay) owners.delete(this.overlay.webContents.id);
       this.closePeek();
       if (this.boostEditor && !this.boostEditor.isDestroyed()) this.boostEditor.close();
@@ -256,11 +286,12 @@ class CraWindow {
     wc.on('media-paused', () => { live().audible = false; this.sendState(); });
     wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
       if (!isMainFrame || code === -3) return; // -3: aborted, as when a download starts
-      const html = `<html><body style="font:15px system-ui;background:#f6f6f7;color:#333;display:grid;place-items:center;height:100vh;margin:0">
-        <div style="max-width:460px"><h2 style="margin:0 0 8px">Can't open this page</h2><p>${hostOf(url).replace(/</g, '&lt;')} : ${String(desc).replace(/</g, '&lt;')} (${code})</p></div></body></html>`;
-      wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: url }).catch(() => {});
+      const t = tab();
+      if (t) { t.url = url; this.changed(); }
+      showLoadError(wc, code, desc, url);
     });
     wc.setWindowOpenHandler(({ url, disposition, features }) => {
+      if (!this.mayOpen(wc, url)) return { action: 'deny' };
       // Popups a page sizes (sign-in windows) open as real windows.
       if (disposition === 'new-window' && features) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: ICON, webPreferences: { session: this.session } } };
       // Shift-click, and links from a pinned tab or a favorite to another site, open in Peek.
@@ -272,15 +303,27 @@ class CraWindow {
     });
     wc.on('dom-ready', () => { this.applyBoosts(wc); runBoostScripts(wc); });
     wc.on('will-navigate', (e, url) => {
-      // An Easel never turns into a web page: links on it open as tabs.
-      if (isInternal(wc.getURL()) && !isInternal(url)) { e.preventDefault(); this.openUrl(url); }
+      // An Easel never turns into a web page: links on it open as tabs. A web page never opens Cra's own.
+      if (isInternal(wc.getURL()) === isInternal(url)) return;
+      e.preventDefault();
+      if (isInternal(wc.getURL())) this.openUrl(url);
     });
     wc.on('enter-html-full-screen', () => { this.fullscreenTab = id; this.win.setFullScreen(true); this.attach(); this.sendState(); });
     wc.on('leave-html-full-screen', () => this.exitHtmlFullscreen());
     wc.on('found-in-page', (_e, r) => { if (id === this.activeTabId()) this.send('find', { open: true, matches: r.matches, active: r.activeMatchOrdinal }); });
     wc.on('context-menu', (_e, p) => this.pageMenu(wc, p));
     wc.on('focus', () => { if (this.split && (this.split.a === id || this.split.b === id) && this.activeTabId() !== id) { this.space().activeTabId = id; this.sendState(); } });
+    // A page that closes itself takes its tab along. One that Cra closes has no owner by then.
+    const wcId = wc.id;
+    wc.on('destroyed', () => { boostKeys.delete(wcId); if (owners.delete(wcId) && !this.win.isDestroyed()) this.closeTab(id); });
     wc.on('render-process-gone', () => { live().crashed = true; this.sendState(); });
+  }
+
+  // Whether a page's new window may become a tab. Another program's link (mailto:) asks first.
+  mayOpen(wc, url) {
+    const to = destination(wc.getURL(), url);
+    if (to === 'app') askToOpenApp(this, wc.getURL(), url);
+    return to === 'tab' && !adblock.blocksPopup(wc.getURL(), url);
   }
 
   exitHtmlFullscreen() {
@@ -353,10 +396,8 @@ class CraWindow {
     const v = this.views.get(id);
     if (!v) return;
     try { this.win.contentView.removeChildView(v); } catch { /* not attached */ }
-    owners.delete(v.webContents.id);
-    boostKeys.delete(v.webContents.id);
-    try { v.webContents.close(); } catch { /* gone */ }
     this.views.delete(id); this.live.delete(id);
+    closePage(v);
   }
 
   activeWc() { const v = this.views.get(this.activeTabId()); return v && v.webContents; }
@@ -399,6 +440,7 @@ class CraWindow {
         easels: this.isPrivate ? [] : state.easels.map((e) => ({ id: e.id, title: e.title, count: e.items.length, createdAt: e.createdAt })),
         extensions: this.isPrivate ? [] : safeList(this.session),
         update: updater.status(),
+        adblock: { ...adblock.status(), paused: !!wc && isPaused(state.settings.adBlockPaused, wc.getURL()) },
       });
     }, 16);
   }
@@ -460,6 +502,7 @@ class CraWindow {
       { label: 'Print…', click: () => wc.print() },
       ...(this.isPrivate || isInternal(wc.getURL()) ? [] : [{ label: 'Capture to Easel', accelerator: 'Ctrl+Shift+2', click: () => this.captureToEasel(null, wc) },
         { label: 'Boost This Site…', click: () => this.openBoostEditor(wc) }]),
+      ...(adblock.status().level !== 'off' && /^https?:/.test(wc.getURL()) ? [{ label: `Block Ads on ${siteOf(wc.getURL())}`, type: 'checkbox', checked: !isPaused(state.settings.adBlockPaused, wc.getURL()), click: () => this.toggleAdPause(wc) }] : []),
       { label: 'Inspect', click: () => { wc.inspectElement(p.x, p.y); if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach' }); } });
     Menu.buildFromTemplate(t).popup({ window: this.win });
   }
@@ -663,8 +706,14 @@ class CraWindow {
       case 'settings': return this.send('panel', 'settings');
       case 'importArc': return this.importArc(a[0]);
       case 'loadExtension': return this.loadExtension();
-      case 'defaultBrowser': return shell.openExternal('ms-settings:defaultapps');
-      case 'setSetting': this.state.settings[a[0]] = a[1]; this.changed(); return;
+      // Windows 11 opens on Cra itself, which the installer registered (installer/installer.nsh).
+      case 'defaultBrowser': {
+        const forMe = process.execPath.toLowerCase().startsWith(String(process.env.LOCALAPPDATA).toLowerCase());
+        return shell.openExternal(`ms-settings:defaultapps?${forMe ? 'registeredAppUser' : 'registeredAppMachine'}=Cra`);
+      }
+      case 'setSetting': this.state.settings[a[0]] = a[1]; this.changed(); if (a[0] === 'adBlock') adblock.update(); return;
+      case 'toggleAdPause': return this.toggleAdPause(wc);
+      case 'updateBlockLists': return adblock.update(true);
       case 'openArchived': { const e = this.state.archive.splice(a[0], 1)[0]; if (e) this.openUrl(e.url); return; }
       case 'clearArchive': this.state.archive = []; this.changed(); return;
       case 'itemMenu': return this.itemMenu(a[0]);
@@ -727,9 +776,12 @@ class CraWindow {
     chrome.webContents.on('did-finish-load', tell);
     wc.on('before-input-event', (e, input) => this.onKey(e, input, 'peek'));
     chrome.webContents.on('before-input-event', (e, input) => this.onKey(e, input, 'peek'));
-    wc.setWindowOpenHandler(({ url: u }) => { this.openUrl(u); return { action: 'deny' }; });
+    wc.setWindowOpenHandler(({ url: u }) => { if (this.mayOpen(wc, u)) this.openUrl(u); return { action: 'deny' }; });
+    wc.on('will-navigate', (e, u) => { if (isInternal(u)) e.preventDefault(); });
+    onLoadError(wc);
     wc.on('context-menu', (_e, p) => this.pageMenu(wc, p));
     wc.on('dom-ready', () => { this.applyBoosts(wc); runBoostScripts(wc); });
+    wc.on('destroyed', () => { if (this.peek && this.peek.view === view && !this.win.isDestroyed()) this.closePeek(); });
     wc.loadURL(url).catch(() => {});
     this.attach();
     wc.focus();
@@ -741,8 +793,7 @@ class CraWindow {
     this.peek = null;
     for (const v of [chrome, view]) {
       try { this.win.contentView.removeChildView(v); } catch { /* not attached */ }
-      owners.delete(v.webContents.id);
-      try { v.webContents.close(); } catch { /* gone */ }
+      closePage(v);
     }
     if (refocus) { const a = this.activeWc(); if (a) a.focus(); else this.win.webContents.focus(); }
   }
@@ -764,6 +815,15 @@ class CraWindow {
     this.wire(wc, t.id);
     if (!this.isPrivate) X.addTab(wc, this.win);
     this.showTab(t.id);
+  }
+
+  // A page that breaks without its ads: off on this site until turned on again, then a fresh load.
+  toggleAdPause(wc) {
+    const url = wc && wc.getURL();
+    if (!/^https?:/.test(url || '')) { this.send('toast', { text: 'Open a site to pause ad blocking on it' }); return; }
+    state.settings.adBlockPaused = togglePause(state.settings.adBlockPaused, url);
+    save(); this.sendState(); wc.reload();
+    this.send('toast', { text: `Ad blocking ${isPaused(state.settings.adBlockPaused, url) ? 'paused' : 'on'} for ${siteOf(url)}` });
   }
 
   // ----- Boosts -----
@@ -928,7 +988,8 @@ class CraWindow {
     if (choice.kind === 'tab' && mode !== 'split') return this.showTab(choice.id);
     const url = choice.url || S.resolveInput(choice.text, this.state.settings.searchEngine);
     if (!url) return;
-    if (mode === 'edit' && this.activeWc()) { this.activeWc().loadURL(url).catch(() => {}); return; }
+    const wc = this.activeWc();
+    if (mode === 'edit' && wc && staysInTab(wc.getURL(), url)) { wc.loadURL(url).catch(() => {}); return; }
     if (mode === 'split') { this.openUrl(url, { split: true }); return; }
     this.openUrl(url);
   }
@@ -994,13 +1055,12 @@ function tellEasel(id) {
 
 function loadExt(ses, dir) {
   const api = ses.extensions && ses.extensions.loadExtension ? ses.extensions : ses;
-  return api.loadExtension(dir, { allowFileAccess: true });
+  // No allowFileAccess: as in Chrome, an extension doesn't read local files unless told it may.
+  return api.loadExtension(dir);
 }
 
 // ---------- sessions: permissions and downloads ----------
 const sessionsDone = new WeakSet();
-const PERMISSION_LABEL = { media: 'your camera or microphone', geolocation: 'your location', notifications: 'notifications', midi: 'MIDI devices', midiSysex: 'MIDI devices', 'clipboard-read': 'your clipboard', 'display-capture': 'your screen', hid: 'HID devices', serial: 'serial ports', usb: 'USB devices', idleDetection: 'idle detection', 'storage-access': 'cookies on other sites', 'top-level-storage-access': 'cookies on other sites' };
-const ALWAYS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'speaker-selection', 'window-management']);
 
 function windowFor(wc) {
   const o = wc && owners.get(wc.id);
@@ -1008,34 +1068,37 @@ function windowFor(wc) {
   return mainWindow || [...windows][0];
 }
 
+// A page's link to another program (mailto:, tel:, zoommtg:). Asked every time from a new window.
+async function askToOpenApp(w, fromUrl, url) {
+  const r = await dialog.showMessageBox(w.win, { type: 'question', buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, message: `${hostOf(fromUrl)} wants to open ${P.labelOf('openExternal', { externalURL: url })}`, detail: url.slice(0, 300) });
+  if (r.response === 0) shell.openExternal(url).catch(() => {});
+}
+
 function setupSession(ses, w) {
   if (sessionsDone.has(ses)) return;
   sessionsDone.add(ses);
   ses.setUserAgent(app.userAgentFallback);
   google.installOnSession(ses);
+  adblock.attach(ses);
   handleCraScheme(ses);
   // Every page: no Windows Security passkey dialog on page load (see page-preload.js).
   ses.registerPreloadScript({ id: 'cra-page', type: 'frame', filePath: path.join(__dirname, 'page-preload.js') });
   const remember = () => (w.isPrivate ? {} : (state.settings.permissions = state.settings.permissions || {}));
   ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
-    if (ALWAYS.has(permission)) return callback(true);
-    let origin = '';
-    try { origin = new URL(details.requestingUrl || wc.getURL()).origin; } catch { return callback(false); }
-    const kind = permission + (details.mediaTypes && details.mediaTypes.length ? ':' + details.mediaTypes.sort().join(',') : '');
-    const saved = remember()[origin + ' ' + kind];
-    if (typeof saved === 'boolean') return callback(saved);
+    if (P.ALWAYS.has(permission)) return callback(true);
+    const url = details.requestingUrl || wc.getURL();
+    const origin = P.originOf(url);
+    if (!origin) return callback(false);
+    const saved = P.answerFor(remember(), url, permission, details);
+    if (saved !== null) return callback(saved);
     const owner = windowFor(wc);
-    const what = permission === 'media' && details.mediaTypes ? (details.mediaTypes.includes('video') ? (details.mediaTypes.includes('audio') ? 'your camera and microphone' : 'your camera') : 'your microphone') : (PERMISSION_LABEL[permission] || permission);
-    const r = await dialog.showMessageBox(owner && owner.win, { type: 'question', buttons: ['Allow', 'Block'], defaultId: 0, cancelId: 1, message: `${hostOf(origin)} wants to use ${what}`, checkboxLabel: 'Remember for this site', checkboxChecked: true });
+    // Block is the default button: the dialog can come up under someone typing, and Enter mustn't say yes.
+    const r = await dialog.showMessageBox(owner && owner.win, { type: 'question', buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1, message: `${hostOf(origin)} wants to use ${P.labelOf(permission, details)}`, checkboxLabel: 'Remember for this site', checkboxChecked: true });
     const ok = r.response === 0;
-    if (r.checkboxChecked) { remember()[origin + ' ' + kind] = ok; save(); }
+    if (r.checkboxChecked) { remember()[`${origin} ${P.kindOf(permission, details)}`] = ok; save(); }
     callback(ok);
   });
-  ses.setPermissionCheckHandler((wc, permission, origin) => {
-    if (ALWAYS.has(permission)) return true;
-    const saved = remember();
-    return Object.keys(saved).some((k) => k.startsWith(origin + ' ' + permission) && saved[k] === true);
-  });
+  ses.setPermissionCheckHandler((_wc, permission, origin, details) => P.ALWAYS.has(permission) || P.isGranted(remember(), origin, permission, details));
   ses.on('will-download', (_e, item, wc) => {
     const dir = app.getPath('downloads');
     const base = item.getFilename();
@@ -1072,7 +1135,9 @@ function openLittle(url) {
   const wc = page.webContents;
   const tell = () => { if (!lw.isDestroyed()) lw.webContents.send('cra:little', { url: wc.getURL(), title: wc.getTitle() }); };
   wc.on('did-navigate', tell); wc.on('page-title-updated', tell); wc.on('did-navigate-in-page', tell);
-  wc.setWindowOpenHandler(({ url: u }) => { (mainWindow || ensureMain()).openUrl(u); return { action: 'deny' }; });
+  wc.setWindowOpenHandler(({ url: u }) => { const m = mainWindow || ensureMain(); if (m.mayOpen(wc, u)) m.openUrl(u); return { action: 'deny' }; });
+  wc.on('will-navigate', (e, u) => { if (isInternal(u)) e.preventDefault(); });
+  onLoadError(wc);
   const toMain = () => {
     const m = mainWindow || ensureMain();
     m.openUrl(wc.getURL() || url);
@@ -1086,8 +1151,10 @@ function openLittle(url) {
   };
   wc.on('before-input-event', onKey);
   lw.webContents.on('before-input-event', onKey);
-  owners.set(lw.webContents.id, { little: { toMain, wc, lw } });
-  lw.on('closed', () => { owners.delete(lw.webContents.id); try { wc.close(); } catch { /* gone */ } });
+  wc.on('destroyed', () => { if (!lw.isDestroyed()) lw.close(); });
+  const barId = lw.webContents.id; // a closed window can't be asked any more
+  owners.set(barId, { little: { toMain, wc, lw } });
+  lw.on('closed', () => { owners.delete(barId); closePage(page); });
   lw.once('ready-to-show', () => lw.show());
   if (url) wc.loadURL(url).catch(() => {}); else lw.webContents.once('did-finish-load', () => lw.webContents.send('cra:little', { url: '', title: '', edit: true }));
   return lw;
@@ -1133,7 +1200,6 @@ ipcMain.handle('cra:cmd', (e, name, ...args) => {
 });
 
 // ---------- app ----------
-function urlFromArgv(argv) { return argv.slice(1).find((a) => /^(https?|file):/i.test(a)); }
 
 function ensureMain() {
   if (!mainWindow || mainWindow.win.isDestroyed()) mainWindow = new CraWindow();
@@ -1141,7 +1207,7 @@ function ensureMain() {
 }
 
 app.on('second-instance', (_e, argv) => {
-  const url = urlFromArgv(argv);
+  const url = addressIn(argv);
   // Links from other apps open in a Little Window, as in Arc.
   if (url) { openLittle(url); return; }
   const m = ensureMain();
@@ -1166,8 +1232,16 @@ const extHooks = {
 app.whenReady().then(async () => {
   load();
   Menu.setApplicationMenu(null);
+  // Not awaited: the window opens at once, and the last build is read back in milliseconds.
+  adblock.start({
+    dir: path.join(app.getPath('userData'), 'Blocklists'),
+    bundledDir: app.isPackaged ? path.join(process.resourcesPath, 'blocklist') : path.join(__dirname, '..', '..', 'resources', 'blocklist'),
+    settings: () => state.settings,
+    changed: () => { for (const w of windows) w.sendState(); },
+  });
   try { await X.setupExtensions(session.fromPartition('persist:cra'), extHooks); } catch (e) { console.error('extensions:', e); }
   const m = ensureMain();
+  m.win.once('show', () => tellDataProblem(m.win));
   updater.startUpdater((st) => {
     for (const w of windows) w.sendState();
     if (st.state === 'ready' && mainWindow) mainWindow.send('toast', { text: `Cra ${st.version} is ready`, action: 'installUpdate', actionLabel: 'Restart' });
@@ -1181,7 +1255,7 @@ app.whenReady().then(async () => {
   };
   sweep();
   setInterval(sweep, 15 * 60 * 1000);
-  const url = urlFromArgv(process.argv);
+  const url = addressIn(process.argv);
   if (url) m.win.webContents.once('did-finish-load', () => m.openUrl(url));
 });
 
